@@ -2,7 +2,9 @@ package com.crease.reader.domain.repository
 
 import android.net.Uri
 import com.crease.reader.domain.model.Book
+import com.crease.reader.domain.model.BookCollection
 import com.crease.reader.domain.model.Bookmark
+import com.crease.reader.domain.model.FolderImportSummary
 import com.crease.reader.domain.model.ImportCandidate
 import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
@@ -10,19 +12,33 @@ import com.crease.reader.domain.model.ReadingSession
 import kotlinx.coroutines.flow.Flow
 
 /**
- * Repository contract for library persistence and SAF PDF import.
+ * Links a book ID to a shelf collection ID.
+ */
+data class CollectionMembership(
+    val bookId: String,
+    val collectionId: String
+)
+
+/**
+ * Repository contract for library persistence, SAF multi-format/folder import, bookmarks,
+ * reading sessions, and custom shelf collections.
  */
 interface BookRepository {
     fun observeAllBooks(): Flow<List<Book>>
     fun observeMostRecentBook(): Flow<Book?>
     fun observeBookById(bookId: String): Flow<Book?>
 
-    suspend fun preparePdfImport(uri: Uri): Result<ImportCandidate>
+    suspend fun prepareBookImport(uri: Uri): Result<ImportCandidate>
+    suspend fun preparePdfImport(uri: Uri): Result<ImportCandidate> = prepareBookImport(uri)
     suspend fun confirmImport(
         candidate: ImportCandidate,
         finalTitle: String,
         selectedMode: ReadingMode
     ): Book
+    suspend fun importFolderTree(
+        treeUri: Uri,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
+    ): Result<FolderImportSummary>
 
     suspend fun discardPendingImport(candidate: ImportCandidate)
     suspend fun updateReadingProgress(
@@ -30,6 +46,7 @@ interface BookRepository {
         currentPage: Int,
         verticalScrollOffset: Float
     )
+    suspend fun updateTotalPages(bookId: String, totalPages: Int)
     suspend fun updateReadingMode(bookId: String, readingMode: ReadingMode)
     suspend fun updateAutoCropEnabled(bookId: String, enabled: Boolean)
     suspend fun updateBookThemeOverride(bookId: String, themeOverride: ReaderTheme?)
@@ -63,5 +80,11 @@ interface BookRepository {
         durationSeconds: Int,
         startedAt: Long
     )
+    fun observeCollections(): Flow<List<BookCollection>>
+    fun observeCollectionMemberships(): Flow<List<CollectionMembership>>
+    suspend fun createCollection(name: String, colorHex: String? = null): BookCollection
+    suspend fun renameCollection(collectionId: String, newName: String)
+    suspend fun deleteCollection(collectionId: String)
+    suspend fun setBookInCollection(bookId: String, collectionId: String, assigned: Boolean)
     suspend fun deleteBook(bookId: String)
 }

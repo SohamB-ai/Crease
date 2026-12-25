@@ -10,7 +10,7 @@ class FormatTitleUseCase @Inject constructor() {
     operator fun invoke(rawFileName: String): String {
         val withoutExtension = rawFileName
             .trim()
-            .replace(PDF_EXTENSION_REGEX, "")
+            .replace(DOCUMENT_EXTENSION_REGEX, "")
 
         if (withoutExtension.isBlank()) return "Untitled"
 
@@ -36,7 +36,7 @@ class FormatTitleUseCase @Inject constructor() {
     }
 
     companion object {
-        private val PDF_EXTENSION_REGEX = Regex("""\.pdf$""", RegexOption.IGNORE_CASE)
+        private val DOCUMENT_EXTENSION_REGEX = Regex("""\.(pdf|cbz|epub)$""", RegexOption.IGNORE_CASE)
         private val SEPARATOR_DOT_REGEX = Regex(
             """(?i)(?<!\bvol)(?<!\bch)(?<!\bno)(?<!\bpt)(?<!\bep)(?<!\bdr)(?<!\bmr)(?<!\bms)(?<!\bst)(?<!\d)\.(?!\d)"""
         )

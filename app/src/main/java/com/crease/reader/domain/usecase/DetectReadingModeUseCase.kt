@@ -1,5 +1,6 @@
 package com.crease.reader.domain.usecase
 
+import com.crease.reader.domain.model.FileFormat
 import com.crease.reader.domain.model.ReadingMode
 import javax.inject.Inject
 
@@ -23,8 +24,15 @@ data class PageVisualSample(
  */
 class DetectReadingModeUseCase @Inject constructor() {
 
-    fun classify(samples: List<PageVisualSample>): ReadingMode {
-        if (samples.isEmpty()) return ReadingMode.BOOK
+    fun classify(samples: List<PageVisualSample>): ReadingMode =
+        classify(samples = samples, fileFormat = FileFormat.PDF)
+
+    fun classify(samples: List<PageVisualSample>, fileFormat: FileFormat): ReadingMode {
+        if (fileFormat == FileFormat.EPUB) return ReadingMode.BOOK
+
+        if (samples.isEmpty()) {
+            return if (fileFormat == FileFormat.CBZ) ReadingMode.MANGA else ReadingMode.BOOK
+        }
 
         val count = samples.size.toFloat()
         val avgAspectRatio = samples.sumOf { it.aspectRatio.toDouble() }.toFloat() / count
@@ -40,6 +48,10 @@ class DetectReadingModeUseCase @Inject constructor() {
                 avgNonWhiteCoverage > MANHWA_NON_WHITE_COVERAGE_THRESHOLD)
         ) {
             return ReadingMode.MANHWA
+        }
+
+        if (fileFormat == FileFormat.CBZ) {
+            return ReadingMode.MANGA
         }
 
         // Dense ink / screentone grayscale pages with continuous vertical panel fill -> Manga

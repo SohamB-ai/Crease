@@ -43,6 +43,9 @@ class ReaderPreferencesDataStore @Inject constructor(
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val ORIENTATION_LOCK = stringPreferencesKey("orientation_lock")
         val AUTO_DND_SANCTUARY = booleanPreferencesKey("auto_dnd_sanctuary")
+        val SPLIT_MANGA_SPREADS = booleanPreferencesKey("split_manga_spreads")
+        val EPUB_FONT_SIZE_SP = floatPreferencesKey("epub_font_size_sp")
+        val EPUB_LINE_SPACING_MULTIPLIER = floatPreferencesKey("epub_line_spacing_multiplier")
     }
 
     val preferences: Flow<ReaderPreferences> = dataStore.data
@@ -83,7 +86,14 @@ class ReaderPreferencesDataStore @Inject constructor(
                 orientationLock = prefs[Keys.ORIENTATION_LOCK]
                     ?.let { raw -> OrientationLock.entries.firstOrNull { it.name == raw } }
                     ?: defaults.orientationLock,
-                autoDndSanctuary = prefs[Keys.AUTO_DND_SANCTUARY] ?: defaults.autoDndSanctuary
+                autoDndSanctuary = prefs[Keys.AUTO_DND_SANCTUARY] ?: defaults.autoDndSanctuary,
+                splitMangaSpreads = prefs[Keys.SPLIT_MANGA_SPREADS] ?: defaults.splitMangaSpreads,
+                epubFontSizeSp = clampEpubFontSize(
+                    prefs[Keys.EPUB_FONT_SIZE_SP] ?: defaults.epubFontSizeSp
+                ),
+                epubLineSpacingMultiplier = clampEpubLineSpacing(
+                    prefs[Keys.EPUB_LINE_SPACING_MULTIPLIER] ?: defaults.epubLineSpacingMultiplier
+                )
             )
         }
 
@@ -118,7 +128,14 @@ class ReaderPreferencesDataStore @Inject constructor(
                 orientationLock = mutablePrefs[Keys.ORIENTATION_LOCK]
                     ?.let { raw -> OrientationLock.entries.firstOrNull { it.name == raw } }
                     ?: defaults.orientationLock,
-                autoDndSanctuary = mutablePrefs[Keys.AUTO_DND_SANCTUARY] ?: defaults.autoDndSanctuary
+                autoDndSanctuary = mutablePrefs[Keys.AUTO_DND_SANCTUARY] ?: defaults.autoDndSanctuary,
+                splitMangaSpreads = mutablePrefs[Keys.SPLIT_MANGA_SPREADS] ?: defaults.splitMangaSpreads,
+                epubFontSizeSp = clampEpubFontSize(
+                    mutablePrefs[Keys.EPUB_FONT_SIZE_SP] ?: defaults.epubFontSizeSp
+                ),
+                epubLineSpacingMultiplier = clampEpubLineSpacing(
+                    mutablePrefs[Keys.EPUB_LINE_SPACING_MULTIPLIER] ?: defaults.epubLineSpacingMultiplier
+                )
             )
             val updated = transform(current)
             mutablePrefs[Keys.GLOBAL_THEME] = updated.globalTheme.name
@@ -137,6 +154,9 @@ class ReaderPreferencesDataStore @Inject constructor(
             mutablePrefs[Keys.KEEP_SCREEN_ON] = updated.keepScreenOn
             mutablePrefs[Keys.ORIENTATION_LOCK] = updated.orientationLock.name
             mutablePrefs[Keys.AUTO_DND_SANCTUARY] = updated.autoDndSanctuary
+            mutablePrefs[Keys.SPLIT_MANGA_SPREADS] = updated.splitMangaSpreads
+            mutablePrefs[Keys.EPUB_FONT_SIZE_SP] = clampEpubFontSize(updated.epubFontSizeSp)
+            mutablePrefs[Keys.EPUB_LINE_SPACING_MULTIPLIER] = clampEpubLineSpacing(updated.epubLineSpacingMultiplier)
         }
     }
 
@@ -200,6 +220,24 @@ class ReaderPreferencesDataStore @Inject constructor(
         dataStore.edit { it[Keys.AUTO_DND_SANCTUARY] = enabled }
     }
 
+    suspend fun setSplitMangaSpreads(enabled: Boolean) {
+        dataStore.edit { it[Keys.SPLIT_MANGA_SPREADS] = enabled }
+    }
+
+    suspend fun setEpubFontSizeSp(fontSizeSp: Float) {
+        dataStore.edit { it[Keys.EPUB_FONT_SIZE_SP] = clampEpubFontSize(fontSizeSp) }
+    }
+
+    suspend fun setEpubLineSpacingMultiplier(multiplier: Float) {
+        dataStore.edit { it[Keys.EPUB_LINE_SPACING_MULTIPLIER] = clampEpubLineSpacing(multiplier) }
+    }
+
     private fun clampPaperGrainOpacity(opacity: Float): Float =
         if (opacity.isNaN()) 0f else opacity.coerceIn(0f, 0.08f)
+
+    private fun clampEpubFontSize(sizeSp: Float): Float =
+        if (sizeSp.isNaN()) 18f else sizeSp.coerceIn(13f, 28f)
+
+    private fun clampEpubLineSpacing(multiplier: Float): Float =
+        if (multiplier.isNaN()) 1.45f else multiplier.coerceIn(1.15f, 2.0f)
 }

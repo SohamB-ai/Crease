@@ -124,6 +124,9 @@ fun SettingsScreen(
         onSetSunsetStartHour = viewModel::onSetSunsetStartHour,
         onSetSunriseEndHour = viewModel::onSetSunriseEndHour,
         onSetAutoDndSanctuary = viewModel::onSetAutoDndSanctuary,
+        onSetSplitMangaSpreads = viewModel::onSetSplitMangaSpreads,
+        onSetEpubFontSizeSp = viewModel::onSetEpubFontSizeSp,
+        onSetEpubLineSpacingMultiplier = viewModel::onSetEpubLineSpacingMultiplier,
         onSetKeepScreenOn = viewModel::onSetKeepScreenOn,
         onSetVolumeKeyNavigation = viewModel::onSetVolumeKeyNavigation,
         onSetOneHandedRightTapNext = viewModel::onSetOneHandedRightTapNext,
@@ -164,6 +167,9 @@ private fun SettingsContent(
     onSetSunsetStartHour: (Int) -> Unit,
     onSetSunriseEndHour: (Int) -> Unit,
     onSetAutoDndSanctuary: (Boolean) -> Unit,
+    onSetSplitMangaSpreads: (Boolean) -> Unit,
+    onSetEpubFontSizeSp: (Float) -> Unit,
+    onSetEpubLineSpacingMultiplier: (Float) -> Unit,
     onSetKeepScreenOn: (Boolean) -> Unit,
     onSetVolumeKeyNavigation: (Boolean) -> Unit,
     onSetOneHandedRightTapNext: (Boolean) -> Unit,
@@ -316,6 +322,77 @@ private fun SettingsContent(
                     preferences = preferences,
                     now = currentTime
                 )
+            }
+
+            SettingsSectionCard(title = "EPUB & Manga Layout") {
+                SettingsSwitchRow(
+                    title = "Split Manga Double Spreads",
+                    subtitle = "Automatically split wide landscape spreads in Manga mode into Right-then-Left half pages.",
+                    checked = preferences.splitMangaSpreads,
+                    onCheckedChange = onSetSplitMangaSpreads
+                )
+
+                SectionDivider()
+
+                val safeFontSp = preferences.epubFontSizeSp.roundToInt().coerceIn(13, 28)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "EPUB Font Size",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = CreaseTheme.colors.warmHighlight,
+                            border = BorderStroke(1.dp, CreaseTheme.colors.tactileInk)
+                        ) {
+                            Text(
+                                text = "${safeFontSp}sp",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Slider(
+                        value = preferences.epubFontSizeSp.coerceIn(13f, 28f),
+                        onValueChange = { onSetEpubFontSizeSp(it.roundToInt().toFloat()) },
+                        valueRange = 13f..28f,
+                        steps = 14,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = CreaseTheme.colors.progressTrack
+                        )
+                    )
+                }
+
+                SectionDivider()
+
+                val spacingOptions = listOf(1.25f to "Compact", 1.45f to "Comfort", 1.75f to "Airy")
+                val nearestSpacing = spacingOptions.minByOrNull { (v, _) ->
+                    kotlin.math.abs(v - preferences.epubLineSpacingMultiplier)
+                }?.first ?: 1.45f
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "EPUB Line Spacing",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TactilePillRow(
+                        options = spacingOptions.map { it.first },
+                        selected = nearestSpacing,
+                        labelFor = { value ->
+                            spacingOptions.firstOrNull { it.first == value }?.second ?: "${value}x"
+                        },
+                        onSelect = onSetEpubLineSpacingMultiplier
+                    )
+                }
             }
 
             SettingsSectionCard(title = "Reading Sanctuary") {

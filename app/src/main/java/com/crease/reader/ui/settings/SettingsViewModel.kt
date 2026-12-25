@@ -173,4 +173,22 @@ class SettingsViewModel @Inject constructor(
             preferencesDataStore.setSunriseEndHour(hour.coerceIn(0, 23))
         }
     }
+
+    fun onSetSplitMangaSpreads(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesDataStore.setSplitMangaSpreads(enabled)
+        }
+    }
+
+    fun onSetEpubFontSizeSp(fontSizeSp: Float) {
+        viewModelScope.launch {
+            preferencesDataStore.setEpubFontSizeSp(fontSizeSp)
+        }
+    }
+
+    fun onSetEpubLineSpacingMultiplier(multiplier: Float) {
+        viewModelScope.launch {
+            preferencesDataStore.setEpubLineSpacingMultiplier(multiplier)
+        }
+    }
 }

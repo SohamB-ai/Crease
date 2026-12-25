@@ -77,6 +77,7 @@ fun PagedBookCanvas(
     modifier: Modifier = Modifier,
     activeTheme: ReaderTheme = ReaderTheme.WARM_CREAM,
     paperGrainOpacity: Float = 0.04f,
+    contentRevision: Int = 0,
     onZoomChanged: (Boolean) -> Unit = {}
 ) {
     val isRtl = readingMode == ReadingMode.MANGA
@@ -236,7 +237,7 @@ fun PagedBookCanvas(
                     initialValue = PageLoadResult.Loading,
                     key1 = pageIndex,
                     key2 = targetWidth,
-                    key3 = autoCropEnabled
+                    key3 = Triple(autoCropEnabled, contentRevision, pageCount)
                 ) {
                     value = try {
                         val bmp = onRenderPage(pageIndex, targetWidth)

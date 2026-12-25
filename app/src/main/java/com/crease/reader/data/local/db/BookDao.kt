@@ -80,6 +80,20 @@ interface BookDao {
     @Query(
         """
         UPDATE books
+        SET total_pages = :totalPages,
+            updated_at = :updatedAt
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateTotalPages(
+        bookId: String,
+        totalPages: Int,
+        updatedAt: Long
+    )
+
+    @Query(
+        """
+        UPDATE books
         SET is_auto_crop_enabled = :enabled,
             updated_at = :updatedAt
         WHERE id = :bookId

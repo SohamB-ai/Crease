@@ -90,11 +90,14 @@ data class ReaderPreferences(
     val showBottomProgressLine: Boolean = true,
     val keepScreenOn: Boolean = true,
     val orientationLock: OrientationLock = OrientationLock.SYSTEM,
-    val autoDndSanctuary: Boolean = false
+    val autoDndSanctuary: Boolean = false,
+    val splitMangaSpreads: Boolean = true,
+    val epubFontSizeSp: Float = 18f,
+    val epubLineSpacingMultiplier: Float = 1.45f
 )
 
 /**
- * Staged PDF metadata awaiting user confirmation in the Import Sheet.
+ * Staged local document metadata awaiting user confirmation in the Import Sheet.
  */
 data class ImportCandidate(
     val id: String,
@@ -105,6 +108,18 @@ data class ImportCandidate(
     val totalPages: Int,
     val coverImagePath: String?,
     val detectedMode: ReadingMode,
+    val fileFormat: FileFormat = FileFormat.PDF,
+    val author: String? = null,
     val isDuplicate: Boolean = false,
     val duplicateBookTitle: String? = null
+)
+
+/**
+ * Result summary of a recursive folder or USB-C OTG drive import scan.
+ */
+data class FolderImportSummary(
+    val scannedFiles: Int,
+    val importedBooks: Int,
+    val skippedDuplicates: Int,
+    val failedFiles: Int
 )

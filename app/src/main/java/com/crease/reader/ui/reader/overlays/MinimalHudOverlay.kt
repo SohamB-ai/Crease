@@ -43,14 +43,18 @@ import androidx.compose.material.icons.outlined.ScreenLockPortrait
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.ViewCarousel
+import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.WbTwilight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.FormatLineSpacing
 import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Icon
@@ -92,10 +96,12 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crease.reader.domain.model.FileFormat
 import com.crease.reader.domain.model.OrientationLock
 import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
+import com.crease.reader.engine.epub.EpubLayoutSpec
 import com.crease.reader.engine.visual.BlueLightMatrixFactory
 import com.crease.reader.ui.theme.CreaseColorTokens
 import com.crease.reader.ui.theme.CreaseTheme
@@ -306,7 +312,14 @@ fun ReaderBottomControlSheet(
     bookmarkCount: Int = 0,
     onOpenBookmarksSheet: () -> Unit = {},
     onScrubStart: () -> Unit = {},
-    onScrubFinished: () -> Unit = {}
+    onScrubFinished: () -> Unit = {},
+    activeFileFormat: FileFormat = FileFormat.PDF,
+    splitMangaSpreads: Boolean = true,
+    onToggleSplitMangaSpreads: () -> Unit = {},
+    epubFontSizeSp: Float = EpubLayoutSpec.DEFAULT_FONT_SIZE_SP,
+    epubLineSpacingMultiplier: Float = EpubLayoutSpec.DEFAULT_LINE_SPACING,
+    onAdjustEpubFontSize: (Float) -> Unit = {},
+    onCycleEpubLineSpacing: () -> Unit = {}
 ) {
     val swallowInteraction = remember { MutableInteractionSource() }
     val maxPageIndex = (pageCount - 1).coerceAtLeast(0)
@@ -640,20 +653,40 @@ fun ReaderBottomControlSheet(
                     )
                 }
 
-                // Bottom 2x2 quick-toggle pill chips
+                // Bottom quick-toggle pill chips
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (activeFileFormat == FileFormat.EPUB) {
+                        EpubTypographyQuickBar(
+                            fontSizeSp = epubFontSizeSp,
+                            lineSpacingMultiplier = epubLineSpacingMultiplier,
+                            onAdjustFontSize = onAdjustEpubFontSize,
+                            onCycleLineSpacing = onCycleEpubLineSpacing
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        QuickTogglePillChip(
-                            label = "Auto-Crop",
-                            icon = Icons.Rounded.Crop,
-                            active = autoCropEnabled,
-                            colors = CreaseTheme.colors.manhwaFormat,
-                            onClick = onToggleAutoCrop,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (activeFileFormat == FileFormat.EPUB) {
+                            QuickTogglePillChip(
+                                label = pageTurnChipLabel(pageTurnStyle),
+                                icon = pageTurnChipIcon(pageTurnStyle),
+                                active = pageTurnStyle == PageTurnStyle.CURL,
+                                colors = CreaseTheme.colors.manhwaFormat,
+                                onClick = onTogglePageTurnStyle,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            QuickTogglePillChip(
+                                label = "Auto-Crop",
+                                icon = Icons.Rounded.Crop,
+                                active = autoCropEnabled,
+                                colors = CreaseTheme.colors.manhwaFormat,
+                                onClick = onToggleAutoCrop,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         QuickTogglePillChip(
                             label = "Page Sound",
                             icon = if (pageTurnSoundEnabled) {
@@ -680,47 +713,70 @@ fun ReaderBottomControlSheet(
                             onClick = onToggleHaptics,
                             modifier = Modifier.weight(1f)
                         )
-                        QuickTogglePillChip(
-                            label = modeChipLabel(activeMode),
-                            icon = modeChipIcon(activeMode),
-                            active = true,
-                            colors = CreaseTheme.colors.mangaFormat,
-                            onClick = onCycleMode,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (activeFileFormat == FileFormat.EPUB) {
+                            QuickTogglePillChip(
+                                label = orientationChipLabel(orientationLock),
+                                icon = orientationChipIcon(orientationLock),
+                                active = orientationLock != OrientationLock.SYSTEM,
+                                colors = CreaseTheme.colors.mangaFormat,
+                                onClick = onCycleOrientationLock,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            QuickTogglePillChip(
+                                label = modeChipLabel(activeMode),
+                                icon = modeChipIcon(activeMode),
+                                active = true,
+                                colors = CreaseTheme.colors.mangaFormat,
+                                onClick = onCycleMode,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
-                    if (activeMode != ReadingMode.MANHWA) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                    if (activeFileFormat != FileFormat.EPUB) {
+                        if (activeMode != ReadingMode.MANHWA) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                QuickTogglePillChip(
+                                    label = orientationChipLabel(orientationLock),
+                                    icon = orientationChipIcon(orientationLock),
+                                    active = orientationLock != OrientationLock.SYSTEM,
+                                    colors = CreaseTheme.colors.bookFormat,
+                                    onClick = onCycleOrientationLock,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickTogglePillChip(
+                                    label = pageTurnChipLabel(pageTurnStyle),
+                                    icon = pageTurnChipIcon(pageTurnStyle),
+                                    active = pageTurnStyle == PageTurnStyle.CURL,
+                                    colors = CreaseTheme.colors.periwinkleFormat,
+                                    onClick = onTogglePageTurnStyle,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (activeMode == ReadingMode.MANGA) {
+                                QuickTogglePillChip(
+                                    label = if (splitMangaSpreads) "Split Spreads: On" else "Split Spreads: Off",
+                                    icon = Icons.Outlined.ViewWeek,
+                                    active = splitMangaSpreads,
+                                    colors = CreaseTheme.colors.mangaFormat,
+                                    onClick = onToggleSplitMangaSpreads,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        } else {
                             QuickTogglePillChip(
                                 label = orientationChipLabel(orientationLock),
                                 icon = orientationChipIcon(orientationLock),
                                 active = orientationLock != OrientationLock.SYSTEM,
                                 colors = CreaseTheme.colors.bookFormat,
                                 onClick = onCycleOrientationLock,
-                                modifier = Modifier.weight(1f)
-                            )
-                            QuickTogglePillChip(
-                                label = pageTurnChipLabel(pageTurnStyle),
-                                icon = pageTurnChipIcon(pageTurnStyle),
-                                active = pageTurnStyle == PageTurnStyle.CURL,
-                                colors = CreaseTheme.colors.periwinkleFormat,
-                                onClick = onTogglePageTurnStyle,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
-                    } else {
-                        QuickTogglePillChip(
-                            label = orientationChipLabel(orientationLock),
-                            icon = orientationChipIcon(orientationLock),
-                            active = orientationLock != OrientationLock.SYSTEM,
-                            colors = CreaseTheme.colors.bookFormat,
-                            onClick = onCycleOrientationLock,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
                 }
             }
@@ -1246,6 +1302,97 @@ private fun QuickTogglePillChip(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+@Composable
+private fun EpubTypographyQuickBar(
+    fontSizeSp: Float,
+    lineSpacingMultiplier: Float,
+    onAdjustFontSize: (Float) -> Unit,
+    onCycleLineSpacing: () -> Unit
+) {
+    val safeSize = fontSizeSp.roundToInt().coerceIn(13, 28)
+    val spacingLabel = when {
+        lineSpacingMultiplier <= 1.28f -> "Tight"
+        lineSpacingMultiplier >= 1.62f -> "Relaxed"
+        else -> "Normal"
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TactileSurface(
+            containerColor = CreaseTheme.colors.paperElevated,
+            shape = CircleShape,
+            cornerRadius = 24.dp,
+            shadowOffset = 2.dp,
+            borderWidth = 1.5.dp,
+            modifier = Modifier.weight(1.35f)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = CreaseTheme.colors.warmHighlight,
+                    border = BorderStroke(1.dp, CreaseTheme.colors.tactileInk),
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable { onAdjustFontSize((safeSize - 1).toFloat()) }
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "Decrease font size",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "${safeSize}sp",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Surface(
+                    shape = CircleShape,
+                    color = CreaseTheme.colors.warmHighlight,
+                    border = BorderStroke(1.dp, CreaseTheme.colors.tactileInk),
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable { onAdjustFontSize((safeSize + 1).toFloat()) }
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Increase font size",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        QuickTogglePillChip(
+            label = "Lines: $spacingLabel",
+            icon = Icons.Rounded.FormatLineSpacing,
+            active = true,
+            colors = CreaseTheme.colors.bookFormat,
+            onClick = onCycleLineSpacing,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 

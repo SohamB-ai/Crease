@@ -14,8 +14,20 @@ interface CollectionDao {
     @Query("SELECT * FROM collections ORDER BY sort_order ASC, name ASC")
     fun observeCollections(): Flow<List<CollectionEntity>>
 
+    @Query("SELECT * FROM collections ORDER BY sort_order ASC, name ASC")
+    suspend fun getAllCollectionsOnce(): List<CollectionEntity>
+
+    @Query("SELECT * FROM collections WHERE id = :collectionId LIMIT 1")
+    suspend fun getCollectionById(collectionId: String): CollectionEntity?
+
+    @Query("SELECT COALESCE(MAX(sort_order), -1) FROM collections")
+    suspend fun getMaxSortOrder(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCollection(collection: CollectionEntity)
+
+    @Query("UPDATE collections SET name = :name, updated_at = :updatedAt WHERE id = :collectionId")
+    suspend fun renameCollection(collectionId: String, name: String, updatedAt: Long)
 
     @Query("DELETE FROM collections WHERE id = :collectionId")
     suspend fun deleteCollectionById(collectionId: String)
@@ -25,6 +37,15 @@ interface CollectionDao {
 
     @Query("DELETE FROM book_collection_cross_ref WHERE book_id = :bookId AND collection_id = :collectionId")
     suspend fun removeBookFromCollection(bookId: String, collectionId: String)
+
+    @Query("SELECT * FROM book_collection_cross_ref")
+    fun observeAllCrossRefs(): Flow<List<BookCollectionCrossRef>>
+
+    @Query("SELECT * FROM book_collection_cross_ref")
+    suspend fun getAllCrossRefsOnce(): List<BookCollectionCrossRef>
+
+    @Query("SELECT collection_id FROM book_collection_cross_ref WHERE book_id = :bookId")
+    fun observeCollectionIdsForBook(bookId: String): Flow<List<String>>
 
     @Query(
         """

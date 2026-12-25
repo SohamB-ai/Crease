@@ -76,6 +76,7 @@ fun VerticalManhwaList(
     onScrollPositionChanged: (firstVisibleItemIndex: Int, offsetRatio: Float, isUserScroll: Boolean) -> Unit,
     onToggleHud: () -> Unit,
     modifier: Modifier = Modifier,
+    contentRevision: Int = 0,
     onZoomChanged: (Boolean) -> Unit = {}
 ) {
     val density = LocalDensity.current
@@ -232,6 +233,7 @@ fun VerticalManhwaList(
                     pageIndex = pageIndex,
                     targetWidthPx = targetWidth,
                     autoCropEnabled = autoCropEnabled,
+                    contentRevision = contentRevision,
                     colorFilter = colorFilter,
                     canvasBackgroundColor = canvasBackgroundColor,
                     initialAspectRatio = getCachedAspectRatio(pageIndex) ?: DEFAULT_MANHWA_ASPECT_RATIO,
@@ -248,6 +250,7 @@ private fun ManhwaStripPageItem(
     pageIndex: Int,
     targetWidthPx: Int,
     autoCropEnabled: Boolean,
+    contentRevision: Int,
     colorFilter: ColorFilter?,
     canvasBackgroundColor: Color,
     initialAspectRatio: Float,
@@ -256,7 +259,8 @@ private fun ManhwaStripPageItem(
 ) {
     val aspectRatio by produceState(
         initialValue = initialAspectRatio,
-        key1 = pageIndex
+        key1 = pageIndex,
+        key2 = contentRevision
     ) {
         value = runCatching { onLoadAspectRatio(pageIndex) }
             .getOrDefault(initialAspectRatio)
@@ -267,7 +271,7 @@ private fun ManhwaStripPageItem(
         initialValue = null,
         key1 = pageIndex,
         key2 = targetWidthPx,
-        key3 = autoCropEnabled
+        key3 = autoCropEnabled to contentRevision
     ) {
         value = try {
             onRenderManhwaPage(pageIndex, targetWidthPx)

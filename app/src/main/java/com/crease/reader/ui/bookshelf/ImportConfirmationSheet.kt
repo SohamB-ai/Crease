@@ -140,7 +140,13 @@ fun ImportConfirmationSheet(
                         )
                         if (queueTotal > 1) {
                             Text(
-                                text = "PDF $queuePosition of $queueTotal",
+                                text = "${candidate.fileFormat.name} $queuePosition of $queueTotal",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = "${candidate.fileFormat.name} ready to add",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -285,7 +291,13 @@ fun ImportConfirmationSheet(
                         )
 
                         Text(
-                            text = "${candidate.totalPages} pages • ${formatByteSize(candidate.fileSizeBytes)}",
+                            text = buildString {
+                                append(candidate.fileFormat.name)
+                                append(" • ")
+                                append("${candidate.totalPages} pages")
+                                append(" • ")
+                                append(formatByteSize(candidate.fileSizeBytes))
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

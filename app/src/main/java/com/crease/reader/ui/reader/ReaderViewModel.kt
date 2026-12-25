@@ -8,12 +8,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.crease.reader.data.local.prefs.ReaderPreferencesDataStore
-import com.crease.reader.domain.engine.DocumentEngine
+import com.crease.reader.domain.engine.DocumentEngineFactory
+import com.crease.reader.domain.engine.ManagedDocumentSession
 import com.crease.reader.domain.engine.PageRenderRequest
 import com.crease.reader.domain.engine.PdfErrorMapper
 import com.crease.reader.domain.engine.PdfOpenErrorKind
 import com.crease.reader.domain.model.Book
 import com.crease.reader.domain.model.Bookmark
+import com.crease.reader.domain.model.FileFormat
 import com.crease.reader.domain.model.OrientationLock
 import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderPreferences
@@ -23,6 +25,7 @@ import com.crease.reader.domain.model.ReadingSession
 import com.crease.reader.domain.repository.BookRepository
 import com.crease.reader.domain.usecase.EstimateTimeLeftUseCase
 import com.crease.reader.domain.usecase.ResolveReaderAppearanceUseCase
+import com.crease.reader.engine.epub.EpubLayoutSpec
 import com.crease.reader.engine.tactile.DndSanctuaryManager
 import com.crease.reader.engine.tactile.HapticFeedbackController
 import com.crease.reader.engine.tactile.PaperFoleyPlayer
@@ -84,6 +87,7 @@ data class ReaderUiState(
     val isSanctuaryActive: Boolean = false,
     val showDndPermissionDialog: Boolean = false,
     val showBookmarksSheet: Boolean = false,
+    val engineContentRevision: Int = 0,
     val estimatedTimeLeft: String? = null
 ) {
     val activeReadingMode: ReadingMode
@@ -127,7 +131,7 @@ sealed interface ReaderEffect {
 class ReaderViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val bookRepository: BookRepository,
-    private val documentEngine: DocumentEngine,
+    private val documentEngineFactory: DocumentEngineFactory,
     private val preferencesDataStore: ReaderPreferencesDataStore,
     private val paperFoleyPlayer: PaperFoleyPlayer,
     private val hapticFeedbackController: HapticFeedbackController,
@@ -176,7 +180,10 @@ class ReaderViewModel @Inject constructor(
     private var isLifecycleResumed: Boolean = false
     private var pendingDndEnableAfterSettings: Boolean = false
     private var openedUriString: String? = null
+    private var activeEngineSession: ManagedDocumentSession? = null
+    private var epubLayoutSpec: EpubLayoutSpec = EpubLayoutSpec()
     private var openJob: Job? = null
+    private var layoutRefreshJob: Job? = null
     private var debounceSaveJob: Job? = null
     private var kelvinDebounceJob: Job? = null
     private var clockTickerJob: Job? = null
@@ -195,11 +202,18 @@ class ReaderViewModel @Inject constructor(
     private fun observePreferences() {
         viewModelScope.launch {
             preferencesDataStore.preferences.collect { prefs ->
+                val previous = _uiState.value.preferences
                 _uiState.update { state ->
                     applyResolvedAppearance(state.copy(preferences = prefs))
                 }
                 if (isLifecycleResumed) {
                     syncSanctuaryForCurrentState(prefs.autoDndSanctuary)
+                }
+                if (previous.splitMangaSpreads != prefs.splitMangaSpreads ||
+                    previous.epubFontSizeSp != prefs.epubFontSizeSp ||
+                    previous.epubLineSpacingMultiplier != prefs.epubLineSpacingMultiplier
+                ) {
+                    refreshDynamicEngineLayout()
                 }
             }
         }
@@ -284,6 +298,7 @@ class ReaderViewModel @Inject constructor(
 
     private fun openDocument(book: Book) {
         openJob?.cancel()
+        layoutRefreshJob?.cancel()
         openJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -295,8 +310,26 @@ class ReaderViewModel @Inject constructor(
             aspectRatioCache.clear()
 
             try {
-                documentEngine.open(Uri.parse(book.uriString))
-                val count = documentEngine.getPageCount()
+                runCatching { activeEngineSession?.engine?.close() }
+                val prefs = _uiState.value.preferences
+                val session = documentEngineFactory.create(
+                    format = book.fileFormat,
+                    readingMode = book.readingMode,
+                    splitMangaSpreads = prefs.splitMangaSpreads
+                )
+                activeEngineSession = session
+                session.engine.open(Uri.parse(book.uriString))
+
+                session.epubEngine?.let { epubEngine ->
+                    val configuredSpec = epubLayoutSpec.copy(
+                        fontSizeSp = prefs.epubFontSizeSp,
+                        lineSpacingMultiplier = prefs.epubLineSpacingMultiplier
+                    )
+                    epubLayoutSpec = configuredSpec
+                    epubEngine.updateLayoutAndRemapPage(configuredSpec, book.currentPage)
+                }
+
+                val count = session.engine.getPageCount()
                 if (count <= 0) {
                     _uiState.update {
                         it.copy(
@@ -310,10 +343,14 @@ class ReaderViewModel @Inject constructor(
                     return@launch
                 }
 
+                if (count != book.totalPages) {
+                    bookRepository.updateTotalPages(book.id, count)
+                }
+
                 val initialPage = book.currentPage.coerceIn(0, max(0, count - 1))
                 val initialOffset = book.verticalScrollOffset.coerceIn(0f, 0.999f)
                 val initialAspectRatio = runCatching {
-                    documentEngine.getPageAspectRatio(initialPage).also {
+                    session.engine.getPageAspectRatio(initialPage).also {
                         aspectRatioCache[initialPage] = it
                     }
                 }.getOrNull()
@@ -334,7 +371,8 @@ class ReaderViewModel @Inject constructor(
                         initialManhwaPageAspectRatio = initialAspectRatio,
                         isLoading = false,
                         errorKind = null,
-                        errorMessage = null
+                        errorMessage = null,
+                        engineContentRevision = it.engineContentRevision + 1
                     )
                 }
                 recomputeEstimatedTimeLeft()
@@ -365,7 +403,8 @@ class ReaderViewModel @Inject constructor(
 
     suspend fun getPageAspectRatio(pageIndex: Int): Float {
         aspectRatioCache[pageIndex]?.let { return it }
-        return documentEngine.getPageAspectRatio(pageIndex).also { ratio ->
+        val engine = activeEngineSession?.engine ?: throw IllegalStateException("DocumentEngine is not open")
+        return engine.getPageAspectRatio(pageIndex).also { ratio ->
             aspectRatioCache[pageIndex] = ratio
         }
     }
@@ -379,7 +418,8 @@ class ReaderViewModel @Inject constructor(
         applyAutoCrop: Boolean,
         prefetchNeighbors: Boolean = true
     ): Bitmap {
-        return documentEngine.renderPage(
+        val engine = activeEngineSession?.engine ?: throw IllegalStateException("DocumentEngine is not open")
+        return engine.renderPage(
             PageRenderRequest(
                 pageIndex = pageIndex,
                 targetWidthPx = targetWidthPx,
@@ -431,16 +471,19 @@ class ReaderViewModel @Inject constructor(
         }
 
         if (prefetchWidthPx > 0) {
-            viewModelScope.launch {
-                runCatching {
-                    documentEngine.renderPage(
-                        PageRenderRequest(
-                            pageIndex = clampedPage,
-                            targetWidthPx = prefetchWidthPx,
-                            applyAutoCrop = state.autoCropEnabled,
-                            bitmapConfig = bitmapConfig
+            val engine = activeEngineSession?.engine
+            if (engine != null) {
+                viewModelScope.launch {
+                    runCatching {
+                        engine.renderPage(
+                            PageRenderRequest(
+                                pageIndex = clampedPage,
+                                targetWidthPx = prefetchWidthPx,
+                                applyAutoCrop = state.autoCropEnabled,
+                                bitmapConfig = bitmapConfig
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
@@ -865,7 +908,66 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun onViewportMeasured(widthPx: Int, heightPx: Int, density: Float) {
+        if (widthPx <= 0 || heightPx <= 0) return
+        val prefs = _uiState.value.preferences
+        val updatedSpec = epubLayoutSpec.copy(
+            viewportWidthPx = widthPx.coerceIn(480, 2160),
+            viewportHeightPx = heightPx.coerceIn(640, 3840),
+            density = density.coerceIn(1f, 5f),
+            fontSizeSp = prefs.epubFontSizeSp,
+            lineSpacingMultiplier = prefs.epubLineSpacingMultiplier
+        )
+        if (updatedSpec.layoutSignature != epubLayoutSpec.layoutSignature) {
+            epubLayoutSpec = updatedSpec
+            refreshDynamicEngineLayout()
+        }
+    }
+
+    fun onToggleSplitMangaSpreads() {
+        val next = !_uiState.value.preferences.splitMangaSpreads
+        _uiState.update {
+            it.copy(preferences = it.preferences.copy(splitMangaSpreads = next))
+        }
+        viewModelScope.launch {
+            preferencesDataStore.setSplitMangaSpreads(next)
+        }
+        refreshDynamicEngineLayout()
+    }
+
+    fun onAdjustEpubFontSize(fontSizeSp: Float) {
+        val clamped = fontSizeSp.coerceIn(
+            EpubLayoutSpec.MIN_FONT_SIZE_SP,
+            EpubLayoutSpec.MAX_FONT_SIZE_SP
+        )
+        _uiState.update {
+            it.copy(preferences = it.preferences.copy(epubFontSizeSp = clamped))
+        }
+        viewModelScope.launch {
+            preferencesDataStore.setEpubFontSizeSp(clamped)
+        }
+        refreshDynamicEngineLayout()
+    }
+
+    fun onCycleEpubLineSpacing() {
+        val current = _uiState.value.preferences.epubLineSpacingMultiplier
+        val next = when {
+            current < 1.35f -> 1.45f
+            current < 1.60f -> 1.75f
+            else -> 1.25f
+        }
+        _uiState.update {
+            it.copy(preferences = it.preferences.copy(epubLineSpacingMultiplier = next))
+        }
+        viewModelScope.launch {
+            preferencesDataStore.setEpubLineSpacingMultiplier(next)
+        }
+        refreshDynamicEngineLayout()
+    }
+
     fun onCycleMode() {
+        val activeBook = _uiState.value.book
+        if (activeBook?.fileFormat == FileFormat.EPUB) return
         val nextMode = when (_uiState.value.activeReadingMode) {
             ReadingMode.BOOK -> ReadingMode.MANGA
             ReadingMode.MANGA -> ReadingMode.MANHWA
@@ -892,6 +994,74 @@ class ReaderViewModel @Inject constructor(
             progressTracker.stage(activeBook.id, state.currentPage, nextOffset)
             progressTracker.flushIfDirty()
             bookRepository.updateReadingMode(activeBook.id, newMode)
+        }
+        refreshDynamicEngineLayout()
+    }
+
+    private fun refreshDynamicEngineLayout() {
+        val session = activeEngineSession ?: return
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        if (state.isLoading || state.errorMessage != null) return
+
+        layoutRefreshJob?.cancel()
+        layoutRefreshJob = viewModelScope.launch {
+            val prefs = _uiState.value.preferences
+            val currentPage = _uiState.value.currentPage
+
+            session.epubEngine?.let { epubEngine ->
+                val newSpec = epubLayoutSpec.copy(
+                    fontSizeSp = prefs.epubFontSizeSp,
+                    lineSpacingMultiplier = prefs.epubLineSpacingMultiplier
+                )
+                epubLayoutSpec = newSpec
+                val remapped = epubEngine.updateLayoutAndRemapPage(newSpec, currentPage) ?: return@launch
+                val (newCount, mappedPage) = remapped
+                aspectRatioCache.clear()
+                _uiState.update {
+                    it.copy(
+                        pageCount = newCount,
+                        currentPage = mappedPage,
+                        verticalScrollOffset = 0f,
+                        quickPeekState = it.quickPeekState.clear(),
+                        engineContentRevision = it.engineContentRevision + 1
+                    )
+                }
+                recomputeEstimatedTimeLeft()
+                _jumpToPageEvents.tryEmit(ReaderJumpTarget(pageIndex = mappedPage, scrollOffset = 0f))
+                bookRepository.updateTotalPages(activeBook.id, newCount)
+                if (progressTracker.stage(activeBook.id, mappedPage, 0f)) {
+                    scheduleDebouncedSave()
+                }
+                return@launch
+            }
+
+            session.spreadEngine?.let { spreadEngine ->
+                val shouldSplit = activeBook.readingMode == ReadingMode.MANGA && prefs.splitMangaSpreads
+                val remapped = spreadEngine.setSplitEnabled(shouldSplit, currentPage) ?: return@launch
+                val (newCount, mappedPage) = remapped
+                aspectRatioCache.clear()
+                val nextOffset = if (activeBook.readingMode == ReadingMode.MANHWA) {
+                    _uiState.value.verticalScrollOffset
+                } else {
+                    0f
+                }
+                _uiState.update {
+                    it.copy(
+                        pageCount = newCount,
+                        currentPage = mappedPage,
+                        verticalScrollOffset = nextOffset,
+                        quickPeekState = it.quickPeekState.clear(),
+                        engineContentRevision = it.engineContentRevision + 1
+                    )
+                }
+                recomputeEstimatedTimeLeft()
+                _jumpToPageEvents.tryEmit(ReaderJumpTarget(pageIndex = mappedPage, scrollOffset = nextOffset))
+                bookRepository.updateTotalPages(activeBook.id, newCount)
+                if (progressTracker.stage(activeBook.id, mappedPage, nextOffset)) {
+                    scheduleDebouncedSave()
+                }
+            }
         }
     }
 
@@ -1098,10 +1268,13 @@ class ReaderViewModel @Inject constructor(
 
     override fun onCleared() {
         openJob?.cancel()
+        layoutRefreshJob?.cancel()
         debounceSaveJob?.cancel()
         kelvinDebounceJob?.cancel()
         stopLocalClockTicker()
         dndSanctuaryManager.exitAndRestore()
+        val sessionToClose = activeEngineSession
+        activeEngineSession = null
         val pendingKelvin = pendingKelvinSave
         pendingKelvinSave = null
         val completedSession = sessionTracker.pauseAndCollect(_uiState.value.currentPage)
@@ -1121,7 +1294,7 @@ class ReaderViewModel @Inject constructor(
                     )
                 }
             }
-            runCatching { documentEngine.close() }
+            runCatching { sessionToClose?.engine?.close() }
         }
         super.onCleared()
     }

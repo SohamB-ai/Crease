@@ -38,15 +38,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -81,7 +85,10 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.crease.reader.data.local.storage.FileFormatDetector
 import com.crease.reader.domain.model.Book
+import com.crease.reader.domain.model.BookCollection
+import com.crease.reader.domain.model.FileFormat
 import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.ui.theme.CreaseTheme
 import com.crease.reader.ui.theme.TactileSurface
@@ -89,7 +96,8 @@ import com.crease.reader.ui.theme.tactileOffsetShadow
 import java.io.File
 
 /**
- * Bookshelf route host wired to BookshelfViewModel and SAF multi-PDF document picker.
+ * Bookshelf route host wired to BookshelfViewModel, SAF multi-format document picker
+ * (`PDF`, `CBZ`, `EPUB`), and recursive Folder / USB-C OTG drive scanner.
  */
 @Composable
 fun BookshelfScreen(
@@ -100,11 +108,19 @@ fun BookshelfScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    val pdfPickerLauncher = rememberLauncherForActivityResult(
+    val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
-            viewModel.onPdfsSelected(uris)
+            viewModel.onDocumentsSelected(uris)
+        }
+    }
+
+    val folderTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.onFolderTreeSelected(treeUri)
         }
     }
 
@@ -120,10 +136,21 @@ fun BookshelfScreen(
         uiState = uiState,
         onOpenSettings = onOpenSettings,
         onOpenBook = onOpenBook,
-        onLaunchPdfPicker = {
-            pdfPickerLauncher.launch(arrayOf("application/pdf"))
+        onLaunchDocumentPicker = {
+            documentPickerLauncher.launch(FileFormatDetector.DOCUMENT_PICKER_MIME_TYPES)
+        },
+        onLaunchFolderImport = {
+            folderTreeLauncher.launch(null)
         },
         onSelectFilter = viewModel::onSelectFilter,
+        onSelectCollection = viewModel::onSelectCollection,
+        onOpenManageShelves = viewModel::onOpenManageShelves,
+        onDismissManageShelves = viewModel::onDismissManageShelves,
+        onCreateCollection = viewModel::onCreateCollection,
+        onRenameCollection = viewModel::onRenameCollection,
+        onDeleteCollection = viewModel::onDeleteCollection,
+        onSetBookInCollection = viewModel::onSetBookInCollection,
+        onCreateAndAssignCollection = viewModel::onCreateAndAssignCollection,
         onToggleSearch = viewModel::onToggleSearch,
         onSearchQueryChange = viewModel::onSearchQueryChange,
         onConsumeMessage = viewModel::onConsumeMessage,
@@ -144,8 +171,17 @@ internal fun BookshelfContent(
     uiState: BookshelfUiState,
     onOpenSettings: () -> Unit,
     onOpenBook: (String) -> Unit,
-    onLaunchPdfPicker: () -> Unit,
+    onLaunchDocumentPicker: () -> Unit,
+    onLaunchFolderImport: () -> Unit = {},
     onSelectFilter: (BookshelfFilter) -> Unit,
+    onSelectCollection: (String) -> Unit = {},
+    onOpenManageShelves: () -> Unit = {},
+    onDismissManageShelves: () -> Unit = {},
+    onCreateCollection: (String, String?) -> Unit = { _, _ -> },
+    onRenameCollection: (String, String) -> Unit = { _, _ -> },
+    onDeleteCollection: (String) -> Unit = {},
+    onSetBookInCollection: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onCreateAndAssignCollection: (String, String) -> Unit = { _, _ -> },
     onToggleSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onConsumeMessage: () -> Unit,
@@ -175,13 +211,14 @@ internal fun BookshelfContent(
         topBar = {
             CreaseMasthead(
                 showSearchButton = isPopulated,
+                onImportFolderClick = onLaunchFolderImport,
                 onToggleSearch = onToggleSearch,
                 onOpenSettings = onOpenSettings
             )
         },
         floatingActionButton = {
             if (isPopulated) {
-                AddPdfTactileFab(onClick = onLaunchPdfPicker)
+                AddBookTactileFab(onClick = onLaunchDocumentPicker)
             }
         }
     ) { innerPadding ->
@@ -192,7 +229,8 @@ internal fun BookshelfContent(
         ) {
             if (!isPopulated) {
                 EmptyBookshelfState(
-                    onImportClick = onLaunchPdfPicker,
+                    onImportClick = onLaunchDocumentPicker,
+                    onImportFolderClick = onLaunchFolderImport,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -201,6 +239,8 @@ internal fun BookshelfContent(
                     onOpenBook = onOpenBook,
                     onManageBook = onManageBook,
                     onSelectFilter = onSelectFilter,
+                    onSelectCollection = onSelectCollection,
+                    onOpenManageShelves = onOpenManageShelves,
                     onSearchQueryChange = onSearchQueryChange,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -208,6 +248,7 @@ internal fun BookshelfContent(
 
             if (uiState.isImporting) {
                 ImportingStatusBanner(
+                    labelOverride = uiState.importingLabel,
                     completed = uiState.importCompletedCount,
                     total = uiState.importTotalCount,
                     modifier = Modifier
@@ -234,10 +275,29 @@ internal fun BookshelfContent(
     if (managedBook != null) {
         BookManagementSheet(
             book = managedBook,
+            collections = uiState.collections,
+            assignedCollectionIds = uiState.collectionIdsForBook(managedBook.id),
+            onToggleCollectionAssignment = { collectionId, assigned ->
+                onSetBookInCollection(managedBook.id, collectionId, assigned)
+            },
+            onCreateAndAssignCollection = { name ->
+                onCreateAndAssignCollection(managedBook.id, name)
+            },
             onDismiss = onDismissBookManagement,
             onChangeMode = { mode -> onChangeBookMode(managedBook.id, mode) },
             onRenameTitle = { newTitle -> onRenameBook(managedBook.id, newTitle) },
             onConfirmRemove = { onRemoveBook(managedBook) }
+        )
+    }
+
+    if (uiState.showManageShelvesSheet) {
+        ManageShelvesSheet(
+            collections = uiState.collections,
+            bookCountForCollection = uiState::bookCountInCollection,
+            onDismiss = onDismissManageShelves,
+            onCreateShelf = onCreateCollection,
+            onRenameShelf = onRenameCollection,
+            onDeleteShelf = onDeleteCollection
         )
     }
 }
@@ -245,6 +305,7 @@ internal fun BookshelfContent(
 @Composable
 private fun CreaseMasthead(
     showSearchButton: Boolean,
+    onImportFolderClick: () -> Unit,
     onToggleSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -286,10 +347,15 @@ private fun CreaseMasthead(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            CircularHeaderIconButton(
+                icon = Icons.Outlined.CreateNewFolder,
+                contentDescription = "Import Folder / OTG Drive",
+                onClick = onImportFolderClick
+            )
             if (showSearchButton) {
                 CircularHeaderIconButton(
                     icon = Icons.Outlined.Search,
-                    contentDescription = "Search local PDFs",
+                    contentDescription = "Search local library",
                     onClick = onToggleSearch
                 )
             }
@@ -337,6 +403,8 @@ private fun PopulatedBookshelfContent(
     onOpenBook: (String) -> Unit,
     onManageBook: (Book) -> Unit,
     onSelectFilter: (BookshelfFilter) -> Unit,
+    onSelectCollection: (String) -> Unit,
+    onOpenManageShelves: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -394,26 +462,40 @@ private fun PopulatedBookshelfContent(
         }
 
         item(span = { GridItemSpan(maxLineSpan) }) {
-            FilterPillsRow(
-                totalCount = uiState.allBooks.size,
-                selectedFilter = uiState.selectedFilter,
-                onSelectFilter = onSelectFilter
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilterPillsRow(
+                    totalCount = uiState.allBooks.size,
+                    selectedFilter = uiState.selectedFilter,
+                    isCollectionActive = uiState.selectedCollectionId != null,
+                    onSelectFilter = onSelectFilter
+                )
+
+                ShelvesPillsRow(
+                    collections = uiState.collections,
+                    selectedCollectionId = uiState.selectedCollectionId,
+                    bookCountForCollection = uiState::bookCountInCollection,
+                    onSelectCollection = onSelectCollection,
+                    onOpenManageShelves = onOpenManageShelves
+                )
+            }
         }
 
         item(span = { GridItemSpan(maxLineSpan) }) {
+            val activeShelfName = uiState.selectedCollectionId?.let { id ->
+                uiState.collections.firstOrNull { it.id == id }?.name
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Your Shelf",
+                    text = activeShelfName ?: "Your Shelf",
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "${uiState.filteredBooks.size} ${if (uiState.filteredBooks.size == 1) "PDF" else "PDFs"}",
+                    text = "${uiState.filteredBooks.size} ${if (uiState.filteredBooks.size == 1) "book" else "books"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -430,7 +512,11 @@ private fun PopulatedBookshelfContent(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "No matching PDFs in this filter.",
+                        text = if (uiState.selectedCollectionId != null) {
+                            "No books on this shelf yet. Long-press any book to add it here."
+                        } else {
+                            "No matching books in this filter."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -545,7 +631,15 @@ private fun ContinueReadingHeroSection(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FormatBadgePill(mode = book.readingMode)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FormatBadgePill(mode = book.readingMode)
+                            if (book.fileFormat != FileFormat.PDF) {
+                                ContainerFormatPill(format = book.fileFormat)
+                            }
+                        }
 
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
@@ -619,6 +713,7 @@ private fun ContinueReadingHeroSection(
 private fun FilterPillsRow(
     totalCount: Int,
     selectedFilter: BookshelfFilter,
+    isCollectionActive: Boolean,
     onSelectFilter: (BookshelfFilter) -> Unit
 ) {
     Row(
@@ -628,7 +723,7 @@ private fun FilterPillsRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         BookshelfFilter.entries.forEach { filter ->
-            val selected = filter == selectedFilter
+            val selected = !isCollectionActive && filter == selectedFilter
             val bgColor = if (selected) {
                 MaterialTheme.colorScheme.onSurface
             } else {
@@ -673,6 +768,92 @@ private fun FilterPillsRow(
                         color = textColor
                     )
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ShelvesPillsRow(
+    collections: List<BookCollection>,
+    selectedCollectionId: String?,
+    bookCountForCollection: (String) -> Int,
+    onSelectCollection: (String) -> Unit,
+    onOpenManageShelves: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        collections.forEach { shelf ->
+            val selected = shelf.id == selectedCollectionId
+            val count = bookCountForCollection(shelf.id)
+            val dotColor = parseShelfColorOrDefault(shelf.colorHex, MaterialTheme.colorScheme.primary)
+            val bgColor = if (selected) {
+                CreaseTheme.colors.heroApricot
+            } else {
+                CreaseTheme.colors.paperElevated
+            }
+
+            TactileSurface(
+                containerColor = bgColor,
+                shape = RoundedCornerShape(999.dp),
+                cornerRadius = 24.dp,
+                shadowOffset = if (selected) 2.5.dp else 1.5.dp,
+                modifier = Modifier.combinedClickable(
+                    onClick = { onSelectCollection(shelf.id) },
+                    onLongClick = onOpenManageShelves
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = dotColor,
+                        border = BorderStroke(1.2.dp, CreaseTheme.colors.tactileInk),
+                        modifier = Modifier.size(9.dp)
+                    ) {}
+                    Text(
+                        text = "${shelf.name} ($count)",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        TactileSurface(
+            containerColor = CreaseTheme.colors.paperElevated,
+            shape = RoundedCornerShape(999.dp),
+            cornerRadius = 24.dp,
+            shadowOffset = 1.5.dp,
+            modifier = Modifier.clickable(onClick = onOpenManageShelves)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bookmarks,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = if (collections.isEmpty()) "+ New Shelf" else "Shelves",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     }
@@ -730,6 +911,15 @@ private fun ShelfBookCard(
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                 )
+
+                if (book.fileFormat != FileFormat.PDF) {
+                    ContainerFormatPill(
+                        format = book.fileFormat,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                    )
+                }
 
                 Surface(
                     shape = CircleShape,
@@ -878,7 +1068,27 @@ private fun FormatBadgePill(
 }
 
 @Composable
-private fun AddPdfTactileFab(onClick: () -> Unit) {
+private fun ContainerFormatPill(
+    format: FileFormat,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = CreaseTheme.colors.paperElevated.copy(alpha = 0.94f),
+        border = BorderStroke(1.2.dp, CreaseTheme.colors.tactileInk)
+    ) {
+        Text(
+            text = format.name,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun AddBookTactileFab(onClick: () -> Unit) {
     Button(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
@@ -901,7 +1111,7 @@ private fun AddPdfTactileFab(onClick: () -> Unit) {
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = "Add PDF",
+            text = "Add Book",
             style = MaterialTheme.typography.labelLarge
         )
     }
@@ -909,6 +1119,7 @@ private fun AddPdfTactileFab(onClick: () -> Unit) {
 
 @Composable
 private fun ImportingStatusBanner(
+    labelOverride: String?,
     completed: Int,
     total: Int,
     modifier: Modifier = Modifier
@@ -931,10 +1142,10 @@ private fun ImportingStatusBanner(
                 color = CreaseTheme.colors.tactileInk
             )
             Text(
-                text = if (total > 1) {
-                    "Extracting covers ($completed/$total)…"
-                } else {
-                    "Inspecting PDF & extracting cover…"
+                text = when {
+                    !labelOverride.isNullOrBlank() -> labelOverride
+                    total > 1 -> "Extracting covers ($completed/$total)…"
+                    else -> "Inspecting file & extracting cover…"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = CreaseTheme.colors.bookFormat.onContainer
@@ -949,6 +1160,7 @@ private fun ImportingStatusBanner(
 @Composable
 private fun EmptyBookshelfState(
     onImportClick: () -> Unit,
+    onImportFolderClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -977,7 +1189,7 @@ private fun EmptyBookshelfState(
             )
 
             Text(
-                text = "Drop in your PDFs — novels, manga, or manhwa. Offline, warm on the eyes, and ready to flip.",
+                text = "Drop in your PDF, CBZ, or EPUB books — novels, manga, or manhwa. Offline, warm on the eyes, and ready to flip.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -1008,7 +1220,31 @@ private fun EmptyBookshelfState(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Import your first PDF",
+                text = "Import PDF, CBZ, or EPUB",
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedButton(
+            onClick = onImportFolderClick,
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = CreaseTheme.colors.paperElevated,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.FolderOpen,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Import Folder / OTG Drive",
                 style = MaterialTheme.typography.labelLarge
             )
         }
@@ -1342,7 +1578,7 @@ private fun EmptyBookshelfPreview() {
             uiState = BookshelfUiState(),
             onOpenSettings = {},
             onOpenBook = {},
-            onLaunchPdfPicker = {},
+            onLaunchDocumentPicker = {},
             onSelectFilter = {},
             onToggleSearch = {},
             onSearchQueryChange = {},
@@ -1402,7 +1638,7 @@ private fun PopulatedBookshelfPreview() {
             ),
             onOpenSettings = {},
             onOpenBook = {},
-            onLaunchPdfPicker = {},
+            onLaunchDocumentPicker = {},
             onSelectFilter = {},
             onToggleSearch = {},
             onSearchQueryChange = {},

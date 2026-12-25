@@ -5,9 +5,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.crease.reader.domain.engine.PdfErrorMapper
 import com.crease.reader.domain.model.Book
+import com.crease.reader.domain.model.BookCollection
 import com.crease.reader.domain.model.ImportCandidate
 import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.domain.repository.BookRepository
+import com.crease.reader.domain.repository.CollectionMembership
 import com.crease.reader.domain.usecase.EstimateTimeLeftUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,9 +36,14 @@ data class BookshelfUiState(
     val continueReadingBook: Book? = null,
     val continueReadingTimeLeft: String? = null,
     val selectedFilter: BookshelfFilter = BookshelfFilter.ALL,
+    val collections: List<BookCollection> = emptyList(),
+    val collectionMemberships: List<CollectionMembership> = emptyList(),
+    val selectedCollectionId: String? = null,
+    val showManageShelvesSheet: Boolean = false,
     val isSearchVisible: Boolean = false,
     val searchQuery: String = "",
     val isImporting: Boolean = false,
+    val importingLabel: String? = null,
     val importCompletedCount: Int = 0,
     val importTotalCount: Int = 0,
     val pendingQueue: List<ImportCandidate> = emptyList(),
@@ -56,6 +63,15 @@ data class BookshelfUiState(
         } else {
             1
         }
+
+    fun bookCountInCollection(collectionId: String): Int =
+        collectionMemberships.count { it.collectionId == collectionId }
+
+    fun collectionIdsForBook(bookId: String): Set<String> =
+        collectionMemberships
+            .filter { it.bookId == bookId }
+            .map { it.collectionId }
+            .toSet()
 }
 
 sealed interface BookshelfEffect {
@@ -64,9 +80,12 @@ sealed interface BookshelfEffect {
 
 private data class BookshelfInteractionState(
     val selectedFilter: BookshelfFilter = BookshelfFilter.ALL,
+    val selectedCollectionId: String? = null,
+    val showManageShelvesSheet: Boolean = false,
     val isSearchVisible: Boolean = false,
     val searchQuery: String = "",
     val isImporting: Boolean = false,
+    val importingLabel: String? = null,
     val importCompletedCount: Int = 0,
     val importTotalCount: Int = 0,
     val pendingQueue: List<ImportCandidate> = emptyList(),
@@ -86,29 +105,61 @@ class BookshelfViewModel @Inject constructor(
     private val _effects = MutableSharedFlow<BookshelfEffect>()
     val effects = _effects.asSharedFlow()
 
-    val uiState: StateFlow<BookshelfUiState> = combine(
+    private val libraryFlow = combine(
         bookRepository.observeAllBooks(),
         bookRepository.observeMostRecentBook(),
         bookRepository.observeAllReadingSessions(),
+        bookRepository.observeCollections(),
+        bookRepository.observeCollectionMemberships()
+    ) { allBooks, recentBook, allSessions, collections, memberships ->
+        LibrarySnapshot(
+            allBooks = allBooks,
+            recentBook = recentBook,
+            allSessions = allSessions,
+            collections = collections,
+            memberships = memberships
+        )
+    }
+
+    val uiState: StateFlow<BookshelfUiState> = combine(
+        libraryFlow,
         interactionState
-    ) { allBooks, recentBook, allSessions, local ->
-        val query = local.searchQuery.trim()
-        val filtered = allBooks.filter { book ->
-            val matchesMode = when (local.selectedFilter) {
-                BookshelfFilter.ALL -> true
-                BookshelfFilter.BOOK -> book.readingMode == ReadingMode.BOOK
-                BookshelfFilter.MANGA -> book.readingMode == ReadingMode.MANGA
-                BookshelfFilter.MANHWA -> book.readingMode == ReadingMode.MANHWA
-            }
-            val matchesQuery = query.isEmpty() || book.title.contains(query, ignoreCase = true)
-            matchesMode && matchesQuery
+    ) { lib, local ->
+        val validCollectionIds = lib.collections.map { it.id }.toSet()
+        val activeCollectionId = local.selectedCollectionId?.takeIf { it in validCollectionIds }
+        val activeShelfBookIds = if (activeCollectionId != null) {
+            lib.memberships
+                .filter { it.collectionId == activeCollectionId }
+                .map { it.bookId }
+                .toSet()
+        } else {
+            null
         }
 
-        val heroBook = recentBook ?: allBooks.firstOrNull()
+        val query = local.searchQuery.trim()
+        val filtered = lib.allBooks.filter { book ->
+            val matchesCollection = activeShelfBookIds == null || book.id in activeShelfBookIds
+            val matchesMode = if (activeShelfBookIds != null) {
+                true
+            } else {
+                when (local.selectedFilter) {
+                    BookshelfFilter.ALL -> true
+                    BookshelfFilter.BOOK -> book.readingMode == ReadingMode.BOOK
+                    BookshelfFilter.MANGA -> book.readingMode == ReadingMode.MANGA
+                    BookshelfFilter.MANHWA -> book.readingMode == ReadingMode.MANHWA
+                }
+            }
+            val matchesQuery = query.isEmpty() ||
+                book.title.contains(query, ignoreCase = true) ||
+                (book.author?.contains(query, ignoreCase = true) == true)
+            matchesCollection && matchesMode && matchesQuery
+        }
+
+        val heroBook = lib.recentBook ?: lib.allBooks.firstOrNull()
         val heroTimeLeft = heroBook?.let { hero ->
-            val bookModesById = allBooks.associate { it.id to it.readingMode }
-            val bookSessions = allSessions.filter { it.bookId == hero.id }
-            val modeSessions = allSessions.filter { bookModesById[it.bookId] == hero.readingMode }
+            val bookModesById = lib.allBooks.associate { it.id to it.readingMode }
+            val bookSessions = lib.allSessions.filter { it.bookId == hero.id }
+            val modeSessions = lib.allSessions.filter { bookModesById[it.bookId] == hero.readingMode }
             estimateTimeLeftUseCase.formatTimeLeft(
                 book = hero,
                 bookSessions = bookSessions,
@@ -117,14 +168,19 @@ class BookshelfViewModel @Inject constructor(
         }
 
         BookshelfUiState(
-            allBooks = allBooks,
+            allBooks = lib.allBooks,
             filteredBooks = filtered,
             continueReadingBook = heroBook,
             continueReadingTimeLeft = heroTimeLeft,
             selectedFilter = local.selectedFilter,
+            collections = lib.collections,
+            collectionMemberships = lib.memberships,
+            selectedCollectionId = activeCollectionId,
+            showManageShelvesSheet = local.showManageShelvesSheet,
             isSearchVisible = local.isSearchVisible,
             searchQuery = local.searchQuery,
             isImporting = local.isImporting,
+            importingLabel = local.importingLabel,
             importCompletedCount = local.importCompletedCount,
             importTotalCount = local.importTotalCount,
             pendingQueue = local.pendingQueue,
@@ -138,13 +194,16 @@ class BookshelfViewModel @Inject constructor(
         initialValue = BookshelfUiState()
     )
 
-    fun onPdfsSelected(uris: List<Uri>) {
+    fun onPdfsSelected(uris: List<Uri>) = onDocumentsSelected(uris)
+
+    fun onDocumentsSelected(uris: List<Uri>) {
         if (uris.isEmpty()) return
 
         viewModelScope.launch {
             interactionState.update {
                 it.copy(
                     isImporting = true,
+                    importingLabel = null,
                     importCompletedCount = 0,
                     importTotalCount = uris.size
                 )
@@ -155,7 +214,7 @@ class BookshelfViewModel @Inject constructor(
             var failureCount = 0
 
             uris.forEachIndexed { index, uri ->
-                val result = bookRepository.preparePdfImport(uri)
+                val result = bookRepository.prepareBookImport(uri)
                 result.onSuccess { candidate ->
                     staged.add(candidate)
                 }.onFailure { error ->
@@ -171,9 +230,9 @@ class BookshelfViewModel @Inject constructor(
                 staged.isEmpty() && failureCount == 1 && lastError != null ->
                     PdfErrorMapper.importErrorMessage(lastError!!)
                 staged.isEmpty() && failureCount > 1 ->
-                    "Could not open the $failureCount selected PDFs. They may be password-protected or damaged."
+                    "Could not open the $failureCount selected files. They may be unsupported, password-protected, or damaged."
                 failureCount > 0 ->
-                    "Prepared ${staged.size} PDF(s); $failureCount could not be read."
+                    "Prepared ${staged.size} book(s); $failureCount could not be read."
                 else -> null
             }
 
@@ -181,6 +240,7 @@ class BookshelfViewModel @Inject constructor(
                 val mergedQueue = current.pendingQueue + staged
                 current.copy(
                     isImporting = false,
+                    importingLabel = null,
                     pendingQueue = mergedQueue,
                     initialQueueSize = if (current.pendingQueue.isEmpty()) mergedQueue.size else current.initialQueueSize + staged.size,
                     userMessage = message ?: current.userMessage
@@ -189,8 +249,129 @@ class BookshelfViewModel @Inject constructor(
         }
     }
 
+    fun onFolderTreeSelected(treeUri: Uri) {
+        viewModelScope.launch {
+            interactionState.update {
+                it.copy(
+                    isImporting = true,
+                    importingLabel = "Scanning folder / drive…",
+                    importCompletedCount = 0,
+                    importTotalCount = 0
+                )
+            }
+
+            val result = bookRepository.importFolderTree(treeUri) { completed, total ->
+                interactionState.update {
+                    it.copy(
+                        importingLabel = "Importing from folder ($completed/$total)…",
+                        importCompletedCount = completed,
+                        importTotalCount = total
+                    )
+                }
+            }
+
+            val summaryMessage = result.fold(
+                onSuccess = { summary ->
+                    when {
+                        summary.scannedFiles == 0 ->
+                            "No PDF, CBZ, or EPUB files found in that folder."
+                        summary.importedBooks == 0 && summary.skippedDuplicates > 0 ->
+                            "All ${summary.skippedDuplicates} book(s) in this folder are already on your shelf."
+                        summary.importedBooks > 0 -> buildString {
+                            append("Imported ${summary.importedBooks} book")
+                            if (summary.importedBooks != 1) append("s")
+                            if (summary.skippedDuplicates > 0) {
+                                append(" • skipped ${summary.skippedDuplicates} duplicate")
+                                if (summary.skippedDuplicates != 1) append("s")
+                            }
+                            if (summary.failedFiles > 0) {
+                                append(" • ${summary.failedFiles} unreadable")
+                            }
+                        }
+                        else -> "Could not import files from the selected folder."
+                    }
+                },
+                onFailure = {
+                    "Unable to read files from the selected folder or drive."
+                }
+            )
+
+            interactionState.update {
+                it.copy(
+                    isImporting = false,
+                    importingLabel = null,
+                    userMessage = summaryMessage
+                )
+            }
+        }
+    }
+
     fun onSelectFilter(filter: BookshelfFilter) {
-        interactionState.update { it.copy(selectedFilter = filter) }
+        interactionState.update {
+            it.copy(
+                selectedFilter = filter,
+                selectedCollectionId = null
+            )
+        }
+    }
+
+    fun onSelectCollection(collectionId: String) {
+        interactionState.update { current ->
+            val nextId = if (current.selectedCollectionId == collectionId) null else collectionId
+            current.copy(selectedCollectionId = nextId)
+        }
+    }
+
+    fun onOpenManageShelves() {
+        interactionState.update { it.copy(showManageShelvesSheet = true) }
+    }
+
+    fun onDismissManageShelves() {
+        interactionState.update { it.copy(showManageShelvesSheet = false) }
+    }
+
+    fun onCreateCollection(name: String, colorHex: String? = null) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            bookRepository.createCollection(trimmed, colorHex)
+        }
+    }
+
+    fun onRenameCollection(collectionId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            bookRepository.renameCollection(collectionId, trimmed)
+        }
+    }
+
+    fun onDeleteCollection(collectionId: String) {
+        viewModelScope.launch {
+            bookRepository.deleteCollection(collectionId)
+            interactionState.update { current ->
+                if (current.selectedCollectionId == collectionId) {
+                    current.copy(selectedCollectionId = null)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun onSetBookInCollection(bookId: String, collectionId: String, assigned: Boolean) {
+        viewModelScope.launch {
+            bookRepository.setBookInCollection(bookId, collectionId, assigned)
+        }
+    }
+
+    fun onCreateAndAssignCollection(bookId: String, name: String, colorHex: String? = null) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val created = bookRepository.createCollection(trimmed, colorHex)
+            bookRepository.setBookInCollection(bookId, created.id, true)
+        }
     }
 
     fun onToggleSearch() {
@@ -311,4 +492,12 @@ class BookshelfViewModel @Inject constructor(
     fun onConsumeMessage() {
         interactionState.update { it.copy(userMessage = null) }
     }
+
+    private data class LibrarySnapshot(
+        val allBooks: List<Book>,
+        val recentBook: Book?,
+        val allSessions: List<com.crease.reader.domain.model.ReadingSession>,
+        val collections: List<BookCollection>,
+        val memberships: List<CollectionMembership>
+    )
 }

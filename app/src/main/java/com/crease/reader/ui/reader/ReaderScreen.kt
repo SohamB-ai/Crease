@@ -77,7 +77,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.crease.reader.data.local.storage.FileFormatDetector
 import com.crease.reader.domain.engine.PdfOpenErrorKind
+import com.crease.reader.domain.model.FileFormat
 import com.crease.reader.domain.model.OrientationLock
 import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderTheme
@@ -255,7 +257,10 @@ fun ReaderScreen(
         modifier = modifier
             .fillMaxSize()
             .background(canvasBg)
-            .onSizeChanged { readerViewportSize = it }
+            .onSizeChanged { size ->
+                readerViewportSize = size
+                viewModel.onViewportMeasured(size.width, size.height, density.density)
+            }
             .ribbonPullDownGesture(
                 enabled = !isCanvasZoomed &&
                     !uiState.isHudVisible &&
@@ -283,7 +288,8 @@ fun ReaderScreen(
                     if (uiState.errorKind == PdfOpenErrorKind.BROKEN_OR_MISSING_URI && uiState.book != null) {
                         BrokenUriRecoveryDialogCard(
                             bookTitle = uiState.book!!.title,
-                            onRelinkPdf = { relinkLauncher.launch(arrayOf("application/pdf")) },
+                            fileFormat = uiState.book!!.fileFormat,
+                            onRelinkDocument = { relinkLauncher.launch(FileFormatDetector.DOCUMENT_PICKER_MIME_TYPES) },
                             onRemoveFromShelf = viewModel::onRemoveBrokenBook,
                             onNavigateBack = onNavigateBack
                         )
@@ -366,6 +372,7 @@ fun ReaderScreen(
                                     },
                                     onToggleHud = viewModel::onToggleHud,
                                     activeKelvin = activeKelvin,
+                                    contentRevision = uiState.engineContentRevision,
                                     onZoomChanged = { isCanvasZoomed = it }
                                 )
                             } else {
@@ -399,6 +406,7 @@ fun ReaderScreen(
                                     onToggleHud = viewModel::onToggleHud,
                                     activeTheme = activeTheme,
                                     paperGrainOpacity = uiState.preferences.paperGrainOpacity,
+                                    contentRevision = uiState.engineContentRevision,
                                     onZoomChanged = { isCanvasZoomed = it }
                                 )
                             }
@@ -429,6 +437,7 @@ fun ReaderScreen(
                                 },
                                 onScrollPositionChanged = viewModel::onManhwaScrollChanged,
                                 onToggleHud = viewModel::onToggleHud,
+                                contentRevision = uiState.engineContentRevision,
                                 onZoomChanged = { isCanvasZoomed = it }
                             )
                         }
@@ -557,7 +566,14 @@ fun ReaderScreen(
                         bookmarkCount = uiState.bookmarks.size,
                         onOpenBookmarksSheet = viewModel::onOpenBookmarksSheet,
                         onScrubStart = viewModel::onScrubStart,
-                        onScrubFinished = viewModel::onScrubFinished
+                        onScrubFinished = viewModel::onScrubFinished,
+                        activeFileFormat = uiState.book?.fileFormat ?: FileFormat.PDF,
+                        splitMangaSpreads = uiState.preferences.splitMangaSpreads,
+                        onToggleSplitMangaSpreads = viewModel::onToggleSplitMangaSpreads,
+                        epubFontSizeSp = uiState.preferences.epubFontSizeSp,
+                        epubLineSpacingMultiplier = uiState.preferences.epubLineSpacingMultiplier,
+                        onAdjustEpubFontSize = viewModel::onAdjustEpubFontSize,
+                        onCycleEpubLineSpacing = viewModel::onCycleEpubLineSpacing
                     )
                 }
             }
@@ -601,7 +617,8 @@ fun ReaderScreen(
 @Composable
 private fun BrokenUriRecoveryDialogCard(
     bookTitle: String,
-    onRelinkPdf: () -> Unit,
+    fileFormat: FileFormat,
+    onRelinkDocument: () -> Unit,
     onRemoveFromShelf: () -> Unit,
     onNavigateBack: () -> Unit
 ) {
@@ -647,7 +664,7 @@ private fun BrokenUriRecoveryDialogCard(
             )
 
             Text(
-                text = "Crease couldn't open \"$bookTitle\". If you moved or renamed the PDF, relink it to keep your exact page, bookmarks, and reading stats.",
+                text = "Crease couldn't open \"$bookTitle\". If you moved or renamed the ${fileFormat.name} file, relink it to keep your exact page, bookmarks, and reading stats.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -656,7 +673,7 @@ private fun BrokenUriRecoveryDialogCard(
             Spacer(modifier = Modifier.height(2.dp))
 
             Button(
-                onClick = onRelinkPdf,
+                onClick = onRelinkDocument,
                 shape = RoundedCornerShape(999.dp),
                 border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
                 colors = ButtonDefaults.buttonColors(
@@ -679,7 +696,7 @@ private fun BrokenUriRecoveryDialogCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Relink PDF",
+                    text = "Relink ${fileFormat.name}",
                     style = MaterialTheme.typography.labelLarge
                 )
             }

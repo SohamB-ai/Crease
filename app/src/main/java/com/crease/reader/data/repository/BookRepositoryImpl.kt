@@ -1,10 +1,13 @@
 package com.crease.reader.data.repository
 
 import android.net.Uri
+import com.crease.reader.data.local.db.BookCollectionCrossRef
 import com.crease.reader.data.local.db.BookDao
 import com.crease.reader.data.local.db.BookEntity
 import com.crease.reader.data.local.db.BookmarkDao
 import com.crease.reader.data.local.db.BookmarkEntity
+import com.crease.reader.data.local.db.CollectionDao
+import com.crease.reader.data.local.db.CollectionEntity
 import com.crease.reader.data.local.db.ReadingSessionDao
 import com.crease.reader.data.local.db.ReadingSessionEntity
 import com.crease.reader.data.local.storage.CoverCacheManager
@@ -13,13 +16,15 @@ import com.crease.reader.data.local.storage.SafPermissionManager
 import com.crease.reader.domain.engine.PdfAccessException
 import com.crease.reader.domain.engine.PdfOpenErrorKind
 import com.crease.reader.domain.model.Book
+import com.crease.reader.domain.model.BookCollection
 import com.crease.reader.domain.model.Bookmark
-import com.crease.reader.domain.model.FileFormat
+import com.crease.reader.domain.model.FolderImportSummary
 import com.crease.reader.domain.model.ImportCandidate
 import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.domain.model.ReadingSession
 import com.crease.reader.domain.repository.BookRepository
+import com.crease.reader.domain.repository.CollectionMembership
 import com.crease.reader.domain.usecase.DetectReadingModeUseCase
 import com.crease.reader.domain.usecase.EstimateTimeLeftUseCase
 import com.crease.reader.domain.usecase.FormatTitleUseCase
@@ -37,14 +42,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Offline-first repository combining Room persistence with SAF PDF import, hashing,
- * cover caching, reading sessions, and safe cache cleanup.
+ * Offline-first repository combining Room persistence with SAF multi-format (PDF/CBZ/EPUB)
+ * and recursive folder/OTG import, hashing, cover caching, collections, and reading sessions.
  */
 @Singleton
 class BookRepositoryImpl @Inject constructor(
     private val bookDao: BookDao,
     private val bookmarkDao: BookmarkDao,
     private val readingSessionDao: ReadingSessionDao,
+    private val collectionDao: CollectionDao,
     private val safPermissionManager: SafPermissionManager,
     private val partialFileHasher: PartialFileHasher,
     private val coverCacheManager: CoverCacheManager,
@@ -63,7 +69,7 @@ class BookRepositoryImpl @Inject constructor(
     override fun observeBookById(bookId: String): Flow<Book?> =
         bookDao.observeBookById(bookId).map { it?.toDomain() }
 
-    override suspend fun preparePdfImport(uri: Uri): Result<ImportCandidate> =
+    override suspend fun prepareBookImport(uri: Uri): Result<ImportCandidate> =
         withContext(Dispatchers.IO) {
             val candidateId = UUID.randomUUID().toString()
             var extractedCoverPath: String? = null
@@ -71,37 +77,29 @@ class BookRepositoryImpl @Inject constructor(
                 safPermissionManager.takePersistableReadPermission(uri)
 
                 val metadata = safPermissionManager.queryMetadata(uri)
-                val fileHash = try {
-                    safPermissionManager.openInputStream(uri)?.use { stream ->
-                        partialFileHasher.computePartialSha256(stream, metadata.sizeBytes)
-                    } ?: throw PdfAccessException(
-                        PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
-                        "Unable to open PDF stream for hashing."
-                    )
-                } catch (e: PdfAccessException) {
-                    throw e
-                } catch (e: SecurityException) {
-                    throw PdfAccessException(
-                        PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
-                        "Missing read permission for $uri",
-                        e
-                    )
-                } catch (e: FileNotFoundException) {
-                    throw PdfAccessException(
-                        PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
-                        "PDF file not found at $uri",
-                        e
-                    )
-                }
+                val fileHash = computeHashSafely(uri, metadata.sizeBytes)
 
                 val existingByHash = bookDao.findByFileHash(fileHash)
                 val existingByUri = bookDao.findByUri(uri.toString())
                 val duplicate = existingByHash ?: existingByUri
 
-                val extraction = coverCacheManager.extractCoverAndSamples(uri, candidateId)
+                val detectedFormat = coverCacheManager.detectFormat(uri, metadata)
+                val fallbackTitle = formatTitleUseCase(metadata.displayName)
+                val extraction = coverCacheManager.extractCoverAndMetadata(
+                    uri = uri,
+                    bookId = candidateId,
+                    format = detectedFormat,
+                    fallbackTitle = fallbackTitle
+                )
                 extractedCoverPath = extraction.coverImagePath
-                val detectedMode = detectReadingModeUseCase.classify(extraction.pageSamples)
-                val suggestedTitle = formatTitleUseCase(metadata.displayName)
+                val detectedMode = detectReadingModeUseCase.classify(
+                    samples = extraction.pageSamples,
+                    fileFormat = detectedFormat
+                )
+                val suggestedTitle = extraction.extractedTitle
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: fallbackTitle
 
                 Result.success(
                     ImportCandidate(
@@ -113,6 +111,8 @@ class BookRepositoryImpl @Inject constructor(
                         totalPages = extraction.totalPages,
                         coverImagePath = extraction.coverImagePath,
                         detectedMode = detectedMode,
+                        fileFormat = detectedFormat,
+                        author = extraction.extractedAuthor,
                         isDuplicate = duplicate != null,
                         duplicateBookTitle = duplicate?.title
                     )
@@ -122,6 +122,9 @@ class BookRepositoryImpl @Inject constructor(
                 Result.failure(t)
             }
         }
+
+    override suspend fun preparePdfImport(uri: Uri): Result<ImportCandidate> =
+        prepareBookImport(uri)
 
     override suspend fun confirmImport(
         candidate: ImportCandidate,
@@ -140,8 +143,10 @@ class BookRepositoryImpl @Inject constructor(
             }
             val updated = existing.copy(
                 title = cleanTitle,
+                author = candidate.author ?: existing.author,
                 uriString = candidate.uriString,
                 fileHash = candidate.fileHash,
+                fileFormat = candidate.fileFormat,
                 readingMode = selectedMode,
                 totalPages = candidate.totalPages,
                 coverImagePath = candidate.coverImagePath ?: existing.coverImagePath,
@@ -154,10 +159,10 @@ class BookRepositoryImpl @Inject constructor(
         val entity = BookEntity(
             id = candidate.id,
             title = cleanTitle,
-            author = null,
+            author = candidate.author,
             uriString = candidate.uriString,
             fileHash = candidate.fileHash,
-            fileFormat = FileFormat.PDF,
+            fileFormat = candidate.fileFormat,
             readingMode = selectedMode,
             totalPages = candidate.totalPages,
             currentPage = 0,
@@ -173,6 +178,120 @@ class BookRepositoryImpl @Inject constructor(
         )
         bookDao.upsertBook(entity)
         entity.toDomain()
+    }
+
+    override suspend fun importFolderTree(
+        treeUri: Uri,
+        onProgress: (completed: Int, total: Int) -> Unit
+    ): Result<FolderImportSummary> = withContext(Dispatchers.IO) {
+        runCatching {
+            val discovered = safPermissionManager.scanSupportedDocumentsInTree(treeUri)
+            if (discovered.isEmpty()) {
+                return@runCatching FolderImportSummary(
+                    scannedFiles = 0,
+                    importedBooks = 0,
+                    skippedDuplicates = 0,
+                    failedFiles = 0
+                )
+            }
+
+            var imported = 0
+            var skippedDuplicates = 0
+            var failed = 0
+            val seenHashesThisScan = HashSet<String>()
+
+            discovered.forEachIndexed { index, doc ->
+                var coverPath: String? = null
+                try {
+                    safPermissionManager.takePersistableReadPermission(doc.uri)
+                    val hash = computeHashSafely(doc.uri, doc.sizeBytes)
+                    val alreadyInDb = bookDao.findByFileHash(hash) != null ||
+                        bookDao.findByUri(doc.uri.toString()) != null
+                    if (alreadyInDb || !seenHashesThisScan.add(hash)) {
+                        skippedDuplicates++
+                    } else {
+                        val bookId = UUID.randomUUID().toString()
+                        val fallbackTitle = formatTitleUseCase(doc.displayName)
+                        val extraction = coverCacheManager.extractCoverAndMetadata(
+                            uri = doc.uri,
+                            bookId = bookId,
+                            format = doc.format,
+                            fallbackTitle = fallbackTitle
+                        )
+                        coverPath = extraction.coverImagePath
+                        val mode = detectReadingModeUseCase.classify(
+                            samples = extraction.pageSamples,
+                            fileFormat = doc.format
+                        )
+                        val now = System.currentTimeMillis()
+                        val title = extraction.extractedTitle
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: fallbackTitle
+
+                        bookDao.upsertBook(
+                            BookEntity(
+                                id = bookId,
+                                title = title,
+                                author = extraction.extractedAuthor,
+                                uriString = doc.uri.toString(),
+                                fileHash = hash,
+                                fileFormat = doc.format,
+                                readingMode = mode,
+                                totalPages = extraction.totalPages,
+                                currentPage = 0,
+                                verticalScrollOffset = 0f,
+                                coverImagePath = extraction.coverImagePath,
+                                isAutoCropEnabled = true,
+                                customThemeOverride = null,
+                                customKelvinOverride = null,
+                                isFavorite = false,
+                                lastReadAt = null,
+                                createdAt = now,
+                                updatedAt = now
+                            )
+                        )
+                        imported++
+                    }
+                } catch (_: Throwable) {
+                    coverCacheManager.deleteCover(coverPath)
+                    failed++
+                }
+                onProgress(index + 1, discovered.size)
+            }
+
+            FolderImportSummary(
+                scannedFiles = discovered.size,
+                importedBooks = imported,
+                skippedDuplicates = skippedDuplicates,
+                failedFiles = failed
+            )
+        }
+    }
+
+    private fun computeHashSafely(uri: Uri, sizeBytes: Long): String {
+        return try {
+            safPermissionManager.openInputStream(uri)?.use { stream ->
+                partialFileHasher.computePartialSha256(stream, sizeBytes)
+            } ?: throw PdfAccessException(
+                PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
+                "Unable to open document stream for hashing."
+            )
+        } catch (e: PdfAccessException) {
+            throw e
+        } catch (e: SecurityException) {
+            throw PdfAccessException(
+                PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
+                "Missing read permission for $uri",
+                e
+            )
+        } catch (e: FileNotFoundException) {
+            throw PdfAccessException(
+                PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
+                "Document file not found at $uri",
+                e
+            )
+        }
     }
 
     override suspend fun discardPendingImport(candidate: ImportCandidate) {
@@ -194,6 +313,17 @@ class BookRepositoryImpl @Inject constructor(
                 verticalScrollOffset = verticalScrollOffset.coerceIn(0f, 1f),
                 lastReadAt = now,
                 updatedAt = now
+            )
+        }
+    }
+
+    override suspend fun updateTotalPages(bookId: String, totalPages: Int) {
+        if (totalPages <= 0) return
+        withContext(Dispatchers.IO) {
+            bookDao.updateTotalPages(
+                bookId = bookId,
+                totalPages = totalPages,
+                updatedAt = System.currentTimeMillis()
             )
         }
     }
@@ -364,6 +494,70 @@ class BookRepositoryImpl @Inject constructor(
                     startedAt = startedAt
                 )
             )
+        }
+    }
+
+    override fun observeCollections(): Flow<List<BookCollection>> =
+        collectionDao.observeCollections().map { list -> list.map { it.toDomain() } }
+
+    override fun observeCollectionMemberships(): Flow<List<CollectionMembership>> =
+        collectionDao.observeAllCrossRefs().map { list ->
+            list.map { CollectionMembership(bookId = it.bookId, collectionId = it.collectionId) }
+        }
+
+    override suspend fun createCollection(name: String, colorHex: String?): BookCollection {
+        val trimmed = name.trim().ifBlank { "Untitled Shelf" }
+        return withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val nextOrder = collectionDao.getMaxSortOrder() + 1
+            val entity = CollectionEntity(
+                id = UUID.randomUUID().toString(),
+                name = trimmed,
+                colorHex = colorHex,
+                sortOrder = nextOrder,
+                createdAt = now,
+                updatedAt = now
+            )
+            collectionDao.upsertCollection(entity)
+            entity.toDomain()
+        }
+    }
+
+    override suspend fun renameCollection(collectionId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            collectionDao.renameCollection(
+                collectionId = collectionId,
+                name = trimmed,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+    }
+
+    override suspend fun deleteCollection(collectionId: String) {
+        withContext(Dispatchers.IO) {
+            collectionDao.deleteCollectionById(collectionId)
+        }
+    }
+
+    override suspend fun setBookInCollection(
+        bookId: String,
+        collectionId: String,
+        assigned: Boolean
+    ) {
+        withContext(Dispatchers.IO) {
+            if (assigned) {
+                collectionDao.addBookToCollection(
+                    BookCollectionCrossRef(
+                        bookId = bookId,
+                        collectionId = collectionId,
+                        addedAt = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                collectionDao.removeBookFromCollection(bookId, collectionId)
+            }
         }
     }
 

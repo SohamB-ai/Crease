@@ -92,6 +92,7 @@ fun CurlPagedBookCanvas(
     onToggleHud: () -> Unit,
     modifier: Modifier = Modifier,
     activeKelvin: Int = BlueLightMatrixFactory.NEUTRAL_KELVIN,
+    contentRevision: Int = 0,
     onZoomChanged: (Boolean) -> Unit = {}
 ) {
     val isRtl = readingMode == ReadingMode.MANGA
@@ -119,8 +120,12 @@ fun CurlPagedBookCanvas(
     val latestOnPageSettled by rememberUpdatedState(onPageSettled)
 
     val targetWidth = viewportSize.width.coerceIn(720, 2160)
-    val pageBitmaps = remember(autoCropEnabled, targetWidth) { mutableStateMapOf<Int, Bitmap>() }
-    var currentLoadError by remember(autoCropEnabled, targetWidth) { mutableStateOf<String?>(null) }
+    val pageBitmaps = remember(autoCropEnabled, targetWidth, contentRevision) {
+        mutableStateMapOf<Int, Bitmap>()
+    }
+    var currentLoadError by remember(autoCropEnabled, targetWidth, contentRevision) {
+        mutableStateOf<String?>(null)
+    }
     var hasReportedInitialSettle by remember { mutableStateOf(false) }
 
     fun snapCommitInFlightTurn() {
@@ -337,7 +342,7 @@ fun CurlPagedBookCanvas(
     }
 
     // Preload currentBitmap first, then nextBitmap and prevBitmap with prefetchNeighbors = false
-    LaunchedEffect(currentPage, pageCount, viewportSize.width, autoCropEnabled) {
+    LaunchedEffect(currentPage, pageCount, viewportSize.width, autoCropEnabled, contentRevision) {
         if (viewportSize.width <= 0 || pageCount <= 0) return@LaunchedEffect
         val renderWidth = viewportSize.width.coerceIn(720, 2160)
         currentLoadError = null
