@@ -25,6 +25,7 @@ import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.domain.model.ReadingSession
 import com.crease.reader.domain.repository.BookRepository
 import com.crease.reader.domain.repository.CollectionMembership
+import com.crease.reader.domain.repository.ContinueReadingWidgetUpdater
 import com.crease.reader.domain.usecase.DetectReadingModeUseCase
 import com.crease.reader.domain.usecase.EstimateTimeLeftUseCase
 import com.crease.reader.domain.usecase.FormatTitleUseCase
@@ -57,7 +58,8 @@ class BookRepositoryImpl @Inject constructor(
     private val autoMarginCropper: AutoMarginCropper,
     private val pageBitmapLruCache: PageBitmapLruCache,
     private val formatTitleUseCase: FormatTitleUseCase,
-    private val detectReadingModeUseCase: DetectReadingModeUseCase
+    private val detectReadingModeUseCase: DetectReadingModeUseCase,
+    private val widgetUpdater: ContinueReadingWidgetUpdater
 ) : BookRepository {
 
     override fun observeAllBooks(): Flow<List<Book>> =
@@ -153,6 +155,7 @@ class BookRepositoryImpl @Inject constructor(
                 updatedAt = now
             )
             bookDao.upsertBook(updated)
+            widgetUpdater.notifyLibraryChanged()
             return@withContext updated.toDomain()
         }
 
@@ -177,6 +180,7 @@ class BookRepositoryImpl @Inject constructor(
             updatedAt = now
         )
         bookDao.upsertBook(entity)
+        widgetUpdater.notifyLibraryChanged()
         entity.toDomain()
     }
 
@@ -260,6 +264,10 @@ class BookRepositoryImpl @Inject constructor(
                 onProgress(index + 1, discovered.size)
             }
 
+            if (imported > 0) {
+                widgetUpdater.notifyLibraryChanged()
+            }
+
             FolderImportSummary(
                 scannedFiles = discovered.size,
                 importedBooks = imported,
@@ -314,6 +322,7 @@ class BookRepositoryImpl @Inject constructor(
                 lastReadAt = now,
                 updatedAt = now
             )
+            widgetUpdater.notifyLibraryChanged()
         }
     }
 
@@ -325,6 +334,7 @@ class BookRepositoryImpl @Inject constructor(
                 totalPages = totalPages,
                 updatedAt = System.currentTimeMillis()
             )
+            widgetUpdater.notifyLibraryChanged()
         }
     }
 
@@ -335,6 +345,7 @@ class BookRepositoryImpl @Inject constructor(
                 readingMode = readingMode,
                 updatedAt = System.currentTimeMillis()
             )
+            widgetUpdater.notifyLibraryChanged()
         }
     }
 
@@ -400,6 +411,7 @@ class BookRepositoryImpl @Inject constructor(
                 title = trimmed,
                 updatedAt = System.currentTimeMillis()
             )
+            widgetUpdater.notifyLibraryChanged()
         }
     }
 
@@ -565,6 +577,7 @@ class BookRepositoryImpl @Inject constructor(
         withContext(Dispatchers.IO) {
             val existing = bookDao.getBookById(bookId)
             bookDao.deleteBookById(bookId)
+            widgetUpdater.notifyLibraryChanged()
             coverCacheManager.deleteCover(existing?.coverImagePath)
             autoMarginCropper.clearBookCache(bookId)
             pageBitmapLruCache.evictBook(bookId)

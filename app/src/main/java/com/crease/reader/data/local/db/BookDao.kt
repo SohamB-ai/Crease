@@ -16,6 +16,9 @@ interface BookDao {
     @Query("SELECT * FROM books ORDER BY COALESCE(last_read_at, updated_at, created_at) DESC")
     fun observeAllBooks(): Flow<List<BookEntity>>
 
+    @Query("SELECT * FROM books ORDER BY created_at ASC")
+    suspend fun getAllBooksOnce(): List<BookEntity>
+
     @Query(
         """
         SELECT * FROM books

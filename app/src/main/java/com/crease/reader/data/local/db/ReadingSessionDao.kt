@@ -17,6 +17,9 @@ interface ReadingSessionDao {
     @Query("SELECT * FROM reading_sessions ORDER BY started_at DESC")
     fun observeAllSessions(): Flow<List<ReadingSessionEntity>>
 
+    @Query("SELECT * FROM reading_sessions ORDER BY started_at ASC")
+    suspend fun getAllSessionsOnce(): List<ReadingSessionEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(session: ReadingSessionEntity)
 

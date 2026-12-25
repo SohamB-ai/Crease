@@ -2,6 +2,8 @@ package com.crease.reader.ui.settings
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,15 +32,23 @@ import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -77,7 +89,9 @@ import com.crease.reader.ui.reader.overlays.DndPolicyPermissionDialog
 import com.crease.reader.ui.theme.CreaseColorTokens
 import com.crease.reader.ui.theme.CreaseTheme
 import com.crease.reader.ui.theme.TactileSurface
+import com.crease.reader.ui.theme.tactileOffsetShadow
 import kotlinx.coroutines.delay
+import java.time.LocalDate
 import java.time.LocalTime
 import kotlin.math.roundToInt
 
@@ -94,8 +108,26 @@ fun SettingsScreen(
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val isDndAccessGranted by viewModel.isDndAccessGranted.collectAsStateWithLifecycle()
     val showDndPermissionDialog by viewModel.showDndPermissionDialog.collectAsStateWithLifecycle()
+    val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
+    val backupStatusMessage by viewModel.backupStatusMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onExportBackup(uri)
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onRestoreBackup(uri)
+        }
+    }
 
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -115,6 +147,16 @@ fun SettingsScreen(
     SettingsContent(
         preferences = preferences,
         isDndAccessGranted = isDndAccessGranted,
+        isBackupBusy = isBackupBusy,
+        backupStatusMessage = backupStatusMessage,
+        onConsumeBackupMessage = viewModel::onConsumeBackupStatusMessage,
+        onExportBackupClick = {
+            val dateStamp = LocalDate.now().toString()
+            exportBackupLauncher.launch("crease_backup_$dateStamp.json")
+        },
+        onRestoreBackupClick = {
+            restoreBackupLauncher.launch(arrayOf("application/json", "text/plain"))
+        },
         onNavigateBack = onNavigateBack,
         onSelectGlobalTheme = viewModel::onSelectGlobalTheme,
         onSetPageTurnStyle = viewModel::onSetPageTurnStyle,
@@ -158,6 +200,11 @@ fun SettingsScreen(
 private fun SettingsContent(
     preferences: ReaderPreferences,
     isDndAccessGranted: Boolean,
+    isBackupBusy: Boolean,
+    backupStatusMessage: String?,
+    onConsumeBackupMessage: () -> Unit,
+    onExportBackupClick: () -> Unit,
+    onRestoreBackupClick: () -> Unit,
     onNavigateBack: () -> Unit,
     onSelectGlobalTheme: (ReaderTheme) -> Unit,
     onSetPageTurnStyle: (PageTurnStyle) -> Unit,
@@ -179,6 +226,12 @@ private fun SettingsContent(
     onSetOrientationLock: (OrientationLock) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(backupStatusMessage) {
+        val msg = backupStatusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        onConsumeBackupMessage()
+    }
     var currentTime by remember { mutableStateOf(LocalTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -189,6 +242,7 @@ private fun SettingsContent(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -530,6 +584,86 @@ private fun SettingsContent(
                     checked = preferences.hapticsEnabled,
                     onCheckedChange = onSetHapticsEnabled
                 )
+            }
+
+            SettingsSectionCard(title = "Backup & Restore") {
+                Text(
+                    text = "Offline Library Snapshot",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Export or restore your library metadata, reading progress, Manhwa scroll offsets, bookmarks, shelves, and reader preferences as a local JSON file. Matching local files keep their existing SAF permissions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onExportBackupClick,
+                        enabled = !isBackupBusy,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .tactileOffsetShadow(
+                                shadowColor = CreaseTheme.colors.tactileInk,
+                                cornerRadius = 24.dp,
+                                offset = 2.dp
+                            )
+                    ) {
+                        if (isBackupBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.FileUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Export JSON",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onRestoreBackupClick,
+                        enabled = !isBackupBusy,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Restore JSON",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
             }
 
             // Offline by Design Footer Card

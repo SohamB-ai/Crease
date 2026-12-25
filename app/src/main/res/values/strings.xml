@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Crease</string>
+    <string name="widget_continue_reading_description">Quickly jump back into your most recently read PDF, CBZ, or EPUB.</string>
 </resources>

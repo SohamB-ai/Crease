@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -21,8 +22,20 @@ import com.crease.reader.ui.settings.SettingsScreen
 @Composable
 fun CreaseNavHost(
     modifier: Modifier = Modifier,
-    navController: NavHostController = rememberNavController()
+    navController: NavHostController = rememberNavController(),
+    deepLinkBookId: String? = null,
+    onDeepLinkConsumed: () -> Unit = {}
 ) {
+    LaunchedEffect(deepLinkBookId) {
+        val targetBookId = deepLinkBookId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        navController.navigate(CreaseDestination.Reader(bookId = targetBookId)) {
+            popUpTo<CreaseDestination.Bookshelf> {
+                inclusive = false
+            }
+            launchSingleTop = true
+        }
+        onDeepLinkConsumed()
+    }
     NavHost(
         navController = navController,
         startDestination = CreaseDestination.Bookshelf,

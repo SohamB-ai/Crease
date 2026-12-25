@@ -17,6 +17,7 @@ import com.crease.reader.domain.model.FileFormat
 import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.domain.repository.CollectionMembership
+import com.crease.reader.domain.repository.ContinueReadingWidgetUpdater
 import com.crease.reader.domain.usecase.DetectReadingModeUseCase
 import com.crease.reader.domain.usecase.FormatTitleUseCase
 import com.crease.reader.domain.usecase.PageVisualSample
@@ -49,7 +50,10 @@ class CollectionRepositoryTest {
             autoMarginCropper = AutoMarginCropper(dummyContext),
             pageBitmapLruCache = PageBitmapLruCache(),
             formatTitleUseCase = FormatTitleUseCase(),
-            detectReadingModeUseCase = DetectReadingModeUseCase()
+            detectReadingModeUseCase = DetectReadingModeUseCase(),
+            widgetUpdater = object : ContinueReadingWidgetUpdater {
+                override fun notifyLibraryChanged() = Unit
+            }
         )
 
         val sciFi = repository.createCollection("Sci-Fi", "#FF6B4A")
@@ -181,6 +185,7 @@ class CollectionRepositoryTest {
 
     private class FakeBookDao : BookDao {
         override fun observeAllBooks(): Flow<List<BookEntity>> = MutableStateFlow(emptyList())
+        override suspend fun getAllBooksOnce(): List<BookEntity> = emptyList()
         override fun observeMostRecentBook(): Flow<BookEntity?> = MutableStateFlow(null)
         override fun observeBookById(bookId: String): Flow<BookEntity?> = MutableStateFlow(null)
         override suspend fun getBookById(bookId: String): BookEntity? = null
@@ -202,6 +207,7 @@ class CollectionRepositoryTest {
 
     private class FakeBookmarkDao : BookmarkDao {
         override fun observeBookmarksForBook(bookId: String): Flow<List<BookmarkEntity>> = MutableStateFlow(emptyList())
+        override suspend fun getAllBookmarksOnce(): List<BookmarkEntity> = emptyList()
         override fun observeRibbonForBook(bookId: String): Flow<BookmarkEntity?> = MutableStateFlow(null)
         override suspend fun getRibbonForBook(bookId: String): BookmarkEntity? = null
         override suspend fun findBookmarkForPage(bookId: String, pageNumber: Int): BookmarkEntity? = null
@@ -213,6 +219,7 @@ class CollectionRepositoryTest {
 
     private class FakeReadingSessionDao : ReadingSessionDao {
         override fun observeAllSessions(): Flow<List<ReadingSessionEntity>> = MutableStateFlow(emptyList())
+        override suspend fun getAllSessionsOnce(): List<ReadingSessionEntity> = emptyList()
         override fun observeSessionsForBook(bookId: String): Flow<List<ReadingSessionEntity>> = MutableStateFlow(emptyList())
         override suspend fun insertSession(session: ReadingSessionEntity) = Unit
         override suspend fun getTotalReadingSeconds(bookId: String): Int = 0

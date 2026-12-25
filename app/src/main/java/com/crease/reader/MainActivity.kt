@@ -1,10 +1,14 @@
 package com.crease.reader
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.crease.reader.ui.navigation.CreaseNavHost
 import com.crease.reader.ui.reader.VolumeKeyController
 import com.crease.reader.ui.theme.CreaseTheme
@@ -12,7 +16,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
 /**
- * Single-activity Compose host for Crease.
+ * Single-activity Compose host for Crease, supporting 1-tap widget deep-links directly to Reader.
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -20,13 +24,28 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var volumeKeyController: VolumeKeyController
 
+    private var pendingDeepLinkBookId by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingDeepLinkBookId = extractDeepLinkBookId(intent)
         enableEdgeToEdge()
         setContent {
             CreaseTheme {
-                CreaseNavHost()
+                CreaseNavHost(
+                    deepLinkBookId = pendingDeepLinkBookId,
+                    onDeepLinkConsumed = { pendingDeepLinkBookId = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val bookId = extractDeepLinkBookId(intent)
+        if (bookId != null) {
+            pendingDeepLinkBookId = bookId
         }
     }
 
@@ -41,5 +60,12 @@ class MainActivity : ComponentActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun extractDeepLinkBookId(intent: Intent?): String? =
+        intent?.getStringExtra(EXTRA_OPEN_BOOK_ID)?.takeIf { it.isNotBlank() }
+
+    companion object {
+        const val EXTRA_OPEN_BOOK_ID = "com.crease.reader.extra.OPEN_BOOK_ID"
     }
 }

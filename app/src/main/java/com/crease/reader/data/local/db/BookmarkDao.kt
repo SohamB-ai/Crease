@@ -15,6 +15,9 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE book_id = :bookId ORDER BY page_number ASC, created_at DESC")
     fun observeBookmarksForBook(bookId: String): Flow<List<BookmarkEntity>>
 
+    @Query("SELECT * FROM bookmarks ORDER BY created_at ASC")
+    suspend fun getAllBookmarksOnce(): List<BookmarkEntity>
+
     @Query("SELECT * FROM bookmarks WHERE book_id = :bookId AND is_ribbon = 1 LIMIT 1")
     fun observeRibbonForBook(bookId: String): Flow<BookmarkEntity?>
 

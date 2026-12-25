@@ -1,7 +1,9 @@
 package com.crease.reader.ui.settings
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.crease.reader.data.backup.CreaseBackupManager
 import com.crease.reader.data.local.prefs.ReaderPreferencesDataStore
 import com.crease.reader.domain.model.OrientationLock
 import com.crease.reader.domain.model.PageTurnStyle
@@ -19,12 +21,14 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * Coordinates global reader preferences persisted in [ReaderPreferencesDataStore].
+ * Coordinates global reader preferences persisted in [ReaderPreferencesDataStore],
+ * Reading Sanctuary DND onboarding, and JSON Backup & Restore.
  */
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val preferencesDataStore: ReaderPreferencesDataStore,
-    private val dndSanctuaryManager: DndSanctuaryManager
+    private val dndSanctuaryManager: DndSanctuaryManager,
+    private val backupManager: CreaseBackupManager
 ) : ViewModel() {
 
     val preferences: StateFlow<ReaderPreferences> = preferencesDataStore.preferences.stateIn(
@@ -38,6 +42,12 @@ class SettingsViewModel @Inject constructor(
 
     private val _showDndPermissionDialog = MutableStateFlow(false)
     val showDndPermissionDialog: StateFlow<Boolean> = _showDndPermissionDialog.asStateFlow()
+
+    private val _isBackupBusy = MutableStateFlow(false)
+    val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
+
+    private val _backupStatusMessage = MutableStateFlow<String?>(null)
+    val backupStatusMessage: StateFlow<String?> = _backupStatusMessage.asStateFlow()
 
     private var pendingAutoDndEnable: Boolean = false
 
@@ -190,5 +200,41 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesDataStore.setEpubLineSpacingMultiplier(multiplier)
         }
+    }
+
+    fun onExportBackup(uri: Uri) {
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            val result = backupManager.exportToUri(uri)
+            _isBackupBusy.value = false
+            _backupStatusMessage.value = result.fold(
+                onSuccess = { summary ->
+                    "Backup exported: ${summary.bookCount} books, ${summary.bookmarkCount} bookmarks, ${summary.collectionCount} shelves."
+                },
+                onFailure = { err ->
+                    "Export failed: ${err.localizedMessage ?: "Unable to write JSON file."}"
+                }
+            )
+        }
+    }
+
+    fun onRestoreBackup(uri: Uri) {
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            val result = backupManager.restoreFromUri(uri)
+            _isBackupBusy.value = false
+            _backupStatusMessage.value = result.fold(
+                onSuccess = { summary ->
+                    "Restored ${summary.booksMerged} existing + ${summary.booksAdded} new books, ${summary.bookmarksRestored} bookmarks, ${summary.collectionsRestored} shelves."
+                },
+                onFailure = { err ->
+                    "Restore failed: ${err.localizedMessage ?: "Invalid Crease backup JSON."}"
+                }
+            )
+        }
+    }
+
+    fun onConsumeBackupStatusMessage() {
+        _backupStatusMessage.value = null
     }
 }

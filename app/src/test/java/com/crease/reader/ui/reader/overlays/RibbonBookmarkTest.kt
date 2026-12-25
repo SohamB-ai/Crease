@@ -133,6 +133,8 @@ class RibbonBookmarkTest {
         override fun observeBookmarksForBook(bookId: String): Flow<List<BookmarkEntity>> =
             rows.map { list -> list.filter { it.bookId == bookId }.sortedBy { it.pageNumber } }
 
+        override suspend fun getAllBookmarksOnce(): List<BookmarkEntity> = rows.value
+
         override fun observeRibbonForBook(bookId: String): Flow<BookmarkEntity?> =
             rows.map { list -> list.firstOrNull { it.bookId == bookId && it.isRibbon } }
 
