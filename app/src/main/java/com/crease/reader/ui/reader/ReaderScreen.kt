@@ -1,13 +1,17 @@
 package com.crease.reader.ui.reader
 
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -15,6 +19,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,15 +28,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -45,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -56,9 +69,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.crease.reader.domain.engine.PdfOpenErrorKind
+import com.crease.reader.domain.model.OrientationLock
+import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.engine.visual.BlueLightMatrixFactory
+import com.crease.reader.ui.reader.modes.CurlPagedBookCanvas
 import com.crease.reader.ui.reader.modes.PagedBookCanvas
 import com.crease.reader.ui.reader.modes.VerticalManhwaList
 import com.crease.reader.ui.reader.overlays.ReaderBottomControlSheet
@@ -66,11 +83,13 @@ import com.crease.reader.ui.reader.overlays.ReaderProgressHairline
 import com.crease.reader.ui.reader.overlays.ReaderTopHudBar
 import com.crease.reader.ui.theme.CreaseTheme
 import com.crease.reader.ui.theme.TactileSurface
+import com.crease.reader.ui.theme.tactileOffsetShadow
 
 /**
  * Full-screen immersive Reader host routing across Book (LTR), Manga (RTL), and
  * Manhwa (Vertical Scroll) with live ColorMatrix eye-comfort presets, paper foley,
- * micro-haptics, minimal HUD overlays, and debounced Room progress persistence.
+ * micro-haptics, minimal HUD overlays, session logging, orientation lock, and
+ * broken-URI Relink PDF recovery.
  */
 @Composable
 fun ReaderScreen(
@@ -82,15 +101,35 @@ fun ReaderScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val window = (view.context as? Activity)?.window
+    val activity = view.context as? Activity
+    val window = activity?.window
     val isSystemDark = isSystemInDarkTheme()
     val latestIsSystemDark by rememberUpdatedState(isSystemDark)
 
-    val activeTheme = uiState.book?.customThemeOverride ?: uiState.preferences.globalTheme
-    val colorFilter = remember(activeTheme) {
-        BlueLightMatrixFactory.createColorFilter(activeTheme)
+    val relinkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onRelinkPdf(uri)
+        }
     }
-    val canvasBg = BlueLightMatrixFactory.canvasBackgroundColor(activeTheme)
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                ReaderEffect.NavigateBack -> onNavigateBack()
+            }
+        }
+    }
+
+    val activeTheme = uiState.effectiveTheme
+    val activeKelvin = uiState.effectiveKelvin
+    val colorFilter = remember(activeTheme, activeKelvin) {
+        BlueLightMatrixFactory.createColorFilter(activeTheme, activeKelvin)
+    }
+    val canvasBg = remember(activeTheme, activeKelvin) {
+        BlueLightMatrixFactory.canvasBackgroundColor(activeTheme, activeKelvin)
+    }
 
     // Register hardware volume-rocker interception while ReaderScreen is active
     DisposableEffect(viewModel.volumeKeyController) {
@@ -106,16 +145,36 @@ fun ReaderScreen(
         )
     }
 
-    // Flush reading progress immediately on ON_PAUSE (app backgrounded / screen locked)
+    // Track active reading session clock and flush progress on lifecycle transitions
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                viewModel.flushProgressImmediately()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.onReaderResumed()
+                Lifecycle.Event.ON_PAUSE -> viewModel.onReaderPaused()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            viewModel.onReaderResumed()
+        }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.onReaderPaused()
+        }
+    }
+
+    // Orientation lock preference applied while ReaderScreen is active, restored on exit
+    DisposableEffect(activity, uiState.preferences.orientationLock) {
+        if (activity != null) {
+            activity.requestedOrientation = when (uiState.preferences.orientationLock) {
+                OrientationLock.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                OrientationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                OrientationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+        }
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
@@ -134,12 +193,12 @@ fun ReaderScreen(
     }
 
     // Immersive full-screen system bars synced to isHudVisible
-    LaunchedEffect(window, view, uiState.isHudVisible) {
+    LaunchedEffect(window, view, uiState.isHudVisible, uiState.errorMessage) {
         if (window == null) return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, view)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (uiState.isHudVisible) {
+        if (uiState.isHudVisible || uiState.errorMessage != null) {
             controller.show(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -147,10 +206,14 @@ fun ReaderScreen(
     }
 
     // Sync system bar icon light/dark appearance with active reading theme
-    LaunchedEffect(window, view, activeTheme) {
+    LaunchedEffect(window, view, activeTheme, uiState.errorMessage) {
         if (window == null) return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, view)
-        val useDarkIcons = activeTheme != ReaderTheme.OLED_CHARCOAL
+        val useDarkIcons = if (uiState.errorMessage != null) {
+            !latestIsSystemDark
+        } else {
+            activeTheme != ReaderTheme.OLED_CHARCOAL
+        }
         controller.isAppearanceLightStatusBars = useDarkIcons
         controller.isAppearanceLightNavigationBars = useDarkIcons
     }
@@ -182,13 +245,24 @@ fun ReaderScreen(
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    ReaderErrorCard(
-                        bookId = bookId,
-                        message = uiState.errorMessage.orEmpty(),
-                        canRetry = uiState.book != null,
-                        onRetry = viewModel::onRetry,
-                        onNavigateBack = onNavigateBack
-                    )
+                    if (uiState.errorKind == PdfOpenErrorKind.BROKEN_OR_MISSING_URI && uiState.book != null) {
+                        BrokenUriRecoveryDialogCard(
+                            bookTitle = uiState.book!!.title,
+                            onRelinkPdf = { relinkLauncher.launch(arrayOf("application/pdf")) },
+                            onRemoveFromShelf = viewModel::onRemoveBrokenBook,
+                            onNavigateBack = onNavigateBack
+                        )
+                    } else {
+                        ReaderErrorCard(
+                            bookId = bookId,
+                            errorKind = uiState.errorKind,
+                            message = uiState.errorMessage.orEmpty(),
+                            canRetry = uiState.book != null &&
+                                uiState.errorKind != PdfOpenErrorKind.PASSWORD_PROTECTED,
+                            onRetry = viewModel::onRetry,
+                            onNavigateBack = onNavigateBack
+                        )
+                    }
                 }
             }
 
@@ -224,34 +298,73 @@ fun ReaderScreen(
                     ReadingMode.BOOK,
                     ReadingMode.MANGA -> {
                         key(activeBook.id, activeMode) {
-                            PagedBookCanvas(
-                                pageCount = uiState.pageCount,
-                                initialPage = uiState.currentPage,
-                                readingMode = activeMode,
-                                autoCropEnabled = uiState.autoCropEnabled,
-                                oneHandedRightTapNext = uiState.preferences.oneHandedRightTapNext,
-                                colorFilter = colorFilter,
-                                canvasBackgroundColor = canvasBg,
-                                volumeKeyEvents = viewModel.volumeKeyController.events,
-                                jumpToPageEvents = viewModel.jumpToPageEvents,
-                                onRenderPage = { pageIndex, targetWidthPx ->
-                                    viewModel.renderPage(
-                                        pageIndex = pageIndex,
-                                        targetWidthPx = targetWidthPx,
-                                        bitmapConfig = Bitmap.Config.ARGB_8888,
-                                        applyAutoCrop = uiState.autoCropEnabled
-                                    )
-                                },
-                                onPageSettled = { settledPage, widthPx, triggerTactile ->
-                                    viewModel.onPageSettled(
-                                        pageIndex = settledPage,
-                                        prefetchWidthPx = widthPx,
-                                        bitmapConfig = Bitmap.Config.ARGB_8888,
-                                        triggerTactile = triggerTactile
-                                    )
-                                },
-                                onToggleHud = viewModel::onToggleHud
-                            )
+                            if (uiState.preferences.pageTurnStyle == PageTurnStyle.CURL) {
+                                CurlPagedBookCanvas(
+                                    pageCount = uiState.pageCount,
+                                    initialPage = uiState.currentPage,
+                                    readingMode = activeMode,
+                                    activeTheme = activeTheme,
+                                    paperGrainOpacity = uiState.preferences.paperGrainOpacity,
+                                    autoCropEnabled = uiState.autoCropEnabled,
+                                    oneHandedRightTapNext = uiState.preferences.oneHandedRightTapNext,
+                                    colorFilter = colorFilter,
+                                    canvasBackgroundColor = canvasBg,
+                                    volumeKeyEvents = viewModel.volumeKeyController.events,
+                                    jumpToPageEvents = viewModel.jumpToPageEvents,
+                                    onRenderPage = { pageIndex, targetWidthPx, prefetchNeighbors ->
+                                        viewModel.renderPage(
+                                            pageIndex = pageIndex,
+                                            targetWidthPx = targetWidthPx,
+                                            bitmapConfig = Bitmap.Config.ARGB_8888,
+                                            applyAutoCrop = uiState.autoCropEnabled,
+                                            prefetchNeighbors = prefetchNeighbors
+                                        )
+                                    },
+                                    onPageSettled = { settledPage, widthPx, triggerTactile, normalizedVelocity ->
+                                        viewModel.onPageSettled(
+                                            pageIndex = settledPage,
+                                            prefetchWidthPx = widthPx,
+                                            bitmapConfig = Bitmap.Config.ARGB_8888,
+                                            triggerTactile = triggerTactile,
+                                            normalizedVelocity = normalizedVelocity
+                                        )
+                                    },
+                                    onToggleHud = viewModel::onToggleHud,
+                                    activeKelvin = activeKelvin
+                                )
+                            } else {
+                                PagedBookCanvas(
+                                    pageCount = uiState.pageCount,
+                                    initialPage = uiState.currentPage,
+                                    readingMode = activeMode,
+                                    autoCropEnabled = uiState.autoCropEnabled,
+                                    oneHandedRightTapNext = uiState.preferences.oneHandedRightTapNext,
+                                    colorFilter = colorFilter,
+                                    canvasBackgroundColor = canvasBg,
+                                    volumeKeyEvents = viewModel.volumeKeyController.events,
+                                    jumpToPageEvents = viewModel.jumpToPageEvents,
+                                    onRenderPage = { pageIndex, targetWidthPx ->
+                                        viewModel.renderPage(
+                                            pageIndex = pageIndex,
+                                            targetWidthPx = targetWidthPx,
+                                            bitmapConfig = Bitmap.Config.ARGB_8888,
+                                            applyAutoCrop = uiState.autoCropEnabled
+                                        )
+                                    },
+                                    onPageSettled = { settledPage, widthPx, triggerTactile, normalizedVelocity ->
+                                        viewModel.onPageSettled(
+                                            pageIndex = settledPage,
+                                            prefetchWidthPx = widthPx,
+                                            bitmapConfig = Bitmap.Config.ARGB_8888,
+                                            triggerTactile = triggerTactile,
+                                            normalizedVelocity = normalizedVelocity
+                                        )
+                                    },
+                                    onToggleHud = viewModel::onToggleHud,
+                                    activeTheme = activeTheme,
+                                    paperGrainOpacity = uiState.preferences.paperGrainOpacity
+                                )
+                            }
                         }
                     }
 
@@ -350,8 +463,147 @@ fun ReaderScreen(
                     onToggleAutoCrop = viewModel::onToggleAutoCrop,
                     onToggleSound = viewModel::onToggleSound,
                     onToggleHaptics = viewModel::onToggleHaptics,
-                    onCycleMode = viewModel::onCycleMode
+                    onCycleMode = viewModel::onCycleMode,
+                    estimatedTimeLeft = uiState.estimatedTimeLeft,
+                    orientationLock = uiState.preferences.orientationLock,
+                    pageTurnStyle = uiState.preferences.pageTurnStyle,
+                    onCycleOrientationLock = viewModel::onCycleOrientationLock,
+                    onTogglePageTurnStyle = viewModel::onTogglePageTurnStyle,
+                    activeKelvin = activeKelvin,
+                    isUsingBookOverride = uiState.isUsingBookOverride,
+                    isSunsetScheduleActive = uiState.isSunsetScheduleActive,
+                    onSetKelvinTemperature = viewModel::onSetKelvinTemperature,
+                    onToggleBookOverride = viewModel::onToggleBookOverride,
+                    onResetBookAppearanceOverride = viewModel::onResetBookAppearanceOverride
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Playful Stitch-styled Broken-URI recovery card ("Relink PDF" / "Remove from Shelf").
+ */
+@Composable
+private fun BrokenUriRecoveryDialogCard(
+    bookTitle: String,
+    onRelinkPdf: () -> Unit,
+    onRemoveFromShelf: () -> Unit,
+    onNavigateBack: () -> Unit
+) {
+    TactileSurface(
+        containerColor = MaterialTheme.colorScheme.background,
+        shape = RoundedCornerShape(24.dp),
+        cornerRadius = 24.dp,
+        shadowOffset = 4.dp,
+        borderWidth = 1.5.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = CreaseTheme.colors.bookFormat.container,
+                border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                modifier = Modifier.size(56.dp)
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LinkOff,
+                        contentDescription = null,
+                        tint = CreaseTheme.colors.tactileInk,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "File Moved or Unlinked",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = "Crease couldn't open \"$bookTitle\". If you moved or renamed the PDF, relink it to keep your exact page, bookmarks, and reading stats.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Button(
+                onClick = onRelinkPdf,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                contentPadding = PaddingValues(vertical = 14.dp, horizontal = 20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tactileOffsetShadow(
+                        shadowColor = CreaseTheme.colors.tactileInk,
+                        cornerRadius = 28.dp,
+                        offset = 3.dp
+                    )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.FolderOpen,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Relink PDF",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onNavigateBack,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = CreaseTheme.colors.paperElevated,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(text = "Back to Shelf")
+                }
+
+                OutlinedButton(
+                    onClick = onRemoveFromShelf,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(text = "Remove")
+                }
             }
         }
     }
@@ -360,16 +612,19 @@ fun ReaderScreen(
 @Composable
 private fun ReaderErrorCard(
     bookId: String,
+    errorKind: PdfOpenErrorKind?,
     message: String,
     canRetry: Boolean,
     onRetry: () -> Unit,
     onNavigateBack: () -> Unit
 ) {
+    val isPassword = errorKind == PdfOpenErrorKind.PASSWORD_PROTECTED
     TactileSurface(
-        containerColor = CreaseTheme.colors.paperElevated,
-        shape = RoundedCornerShape(20.dp),
-        cornerRadius = 20.dp,
-        shadowOffset = 3.dp,
+        containerColor = MaterialTheme.colorScheme.background,
+        shape = RoundedCornerShape(24.dp),
+        cornerRadius = 24.dp,
+        shadowOffset = 4.dp,
+        borderWidth = 1.5.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -379,21 +634,34 @@ private fun ReaderErrorCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = Icons.Outlined.ErrorOutline,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(32.dp)
-            )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.errorContainer,
+                border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                modifier = Modifier.size(52.dp)
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPassword) Icons.Outlined.Lock else Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+
             Text(
-                text = "Could not open document",
-                style = MaterialTheme.typography.titleMedium,
+                text = if (isPassword) "PDF is password-protected" else "Could not open document",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
             Text(
                 text = message.ifBlank { "Book ID: $bookId" },
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
@@ -401,16 +669,22 @@ private fun ReaderErrorCard(
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                Button(
                     onClick = onNavigateBack,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
                 ) {
-                    Text(text = "Back")
+                    Text(text = "Back to Shelf")
                 }
                 if (canRetry) {
-                    Button(
+                    OutlinedButton(
                         onClick = onRetry,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,

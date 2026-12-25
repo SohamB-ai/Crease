@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.crease.reader.domain.model.ReaderTheme
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -87,6 +88,78 @@ interface BookDao {
     suspend fun updateAutoCropEnabled(
         bookId: String,
         enabled: Boolean,
+        updatedAt: Long
+    )
+
+    @Query(
+        """
+        UPDATE books
+        SET title = :title,
+            updated_at = :updatedAt
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateTitle(
+        bookId: String,
+        title: String,
+        updatedAt: Long
+    )
+
+    @Query(
+        """
+        UPDATE books
+        SET uri_string = :uriString,
+            updated_at = :updatedAt
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateUriString(
+        bookId: String,
+        uriString: String,
+        updatedAt: Long
+    )
+
+    @Query(
+        """
+        UPDATE books
+        SET custom_theme_override = :themeOverride,
+            updated_at = :updatedAt
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateBookThemeOverride(
+        bookId: String,
+        themeOverride: ReaderTheme?,
+        updatedAt: Long
+    )
+
+    @Query(
+        """
+        UPDATE books
+        SET custom_kelvin_override = :kelvinOverride,
+            updated_at = :updatedAt
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateBookKelvinOverride(
+        bookId: String,
+        kelvinOverride: Int?,
+        updatedAt: Long
+    )
+
+    @Query(
+        """
+        UPDATE books
+        SET custom_theme_override = :themeOverride,
+            custom_kelvin_override = :kelvinOverride,
+            updated_at = :updatedAt
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateBookAppearanceOverride(
+        bookId: String,
+        themeOverride: ReaderTheme?,
+        kelvinOverride: Int?,
         updatedAt: Long
     )
 

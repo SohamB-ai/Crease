@@ -81,6 +81,7 @@ data class ReaderPreferences(
     val sunsetStartHour: Int = 20,
     val sunriseEndHour: Int = 6,
     val paperGrainOpacity: Float = 0.04f,
+    val pageTurnStyle: PageTurnStyle = PageTurnStyle.CURL,
     val pageTurnSoundEnabled: Boolean = true,
     val pageTurnSoundVolume: Float = 0.65f,
     val hapticsEnabled: Boolean = true,
@@ -88,6 +89,7 @@ data class ReaderPreferences(
     val oneHandedRightTapNext: Boolean = false,
     val showBottomProgressLine: Boolean = true,
     val keepScreenOn: Boolean = true,
+    val orientationLock: OrientationLock = OrientationLock.SYSTEM,
     val autoDndSanctuary: Boolean = false
 )
 

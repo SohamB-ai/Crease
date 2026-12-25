@@ -43,6 +43,10 @@ internal class ByteSizedLruCache<V : Any>(
 
     fun sizeBytes(): Int = delegate.size()
 
+    fun trimToSize(targetMaxBytes: Int) {
+        delegate.trimToSize(targetMaxBytes.coerceAtLeast(0))
+    }
+
     fun snapshotKeys(): List<String> = delegate.snapshot().keys.toList()
 }
 
@@ -83,6 +87,10 @@ class PageBitmapLruCache internal constructor(
 
     fun evictAll() {
         cache.evictAll()
+    }
+
+    fun trimToHalf() {
+        cache.trimToSize((cache.maxBytes / 2).coerceAtLeast(0))
     }
 
     fun sizeBytes(): Int = cache.sizeBytes()

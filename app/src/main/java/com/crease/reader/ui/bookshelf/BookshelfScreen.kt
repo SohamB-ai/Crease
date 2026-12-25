@@ -5,8 +5,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -127,6 +130,11 @@ fun BookshelfScreen(
         onConfirmImport = viewModel::onConfirmCurrentImport,
         onSkipImport = viewModel::onSkipCurrentImport,
         onDismissAllImports = viewModel::onDismissAllPendingImports,
+        onManageBook = viewModel::onOpenBookManagement,
+        onDismissBookManagement = viewModel::onDismissBookManagement,
+        onChangeBookMode = viewModel::onChangeBookMode,
+        onRenameBook = viewModel::onRenameBook,
+        onRemoveBook = viewModel::onRemoveBookFromShelf,
         modifier = modifier
     )
 }
@@ -144,6 +152,11 @@ internal fun BookshelfContent(
     onConfirmImport: (String, ReadingMode, Boolean) -> Unit,
     onSkipImport: () -> Unit,
     onDismissAllImports: () -> Unit,
+    onManageBook: (Book) -> Unit = {},
+    onDismissBookManagement: () -> Unit = {},
+    onChangeBookMode: (String, ReadingMode) -> Unit = { _, _ -> },
+    onRenameBook: (String, String) -> Unit = { _, _ -> },
+    onRemoveBook: (Book) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -186,6 +199,7 @@ internal fun BookshelfContent(
                 PopulatedBookshelfContent(
                     uiState = uiState,
                     onOpenBook = onOpenBook,
+                    onManageBook = onManageBook,
                     onSelectFilter = onSelectFilter,
                     onSearchQueryChange = onSearchQueryChange,
                     modifier = Modifier.fillMaxSize()
@@ -213,6 +227,17 @@ internal fun BookshelfContent(
             onDismiss = onDismissAllImports,
             onSkip = onSkipImport,
             onConfirm = onConfirmImport
+        )
+    }
+
+    val managedBook = uiState.managedBook
+    if (managedBook != null) {
+        BookManagementSheet(
+            book = managedBook,
+            onDismiss = onDismissBookManagement,
+            onChangeMode = { mode -> onChangeBookMode(managedBook.id, mode) },
+            onRenameTitle = { newTitle -> onRenameBook(managedBook.id, newTitle) },
+            onConfirmRemove = { onRemoveBook(managedBook) }
         )
     }
 }
@@ -310,6 +335,7 @@ private fun CircularHeaderIconButton(
 private fun PopulatedBookshelfContent(
     uiState: BookshelfUiState,
     onOpenBook: (String) -> Unit,
+    onManageBook: (Book) -> Unit,
     onSelectFilter: (BookshelfFilter) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -360,7 +386,9 @@ private fun PopulatedBookshelfContent(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 ContinueReadingHeroSection(
                     book = heroBook,
-                    onKeepReading = { onOpenBook(heroBook.id) }
+                    estimatedTimeLeft = uiState.continueReadingTimeLeft,
+                    onKeepReading = { onOpenBook(heroBook.id) },
+                    onLongPress = { onManageBook(heroBook) }
                 )
             }
         }
@@ -419,17 +447,21 @@ private fun PopulatedBookshelfContent(
             ) { book ->
                 ShelfBookCard(
                     book = book,
-                    onClick = { onOpenBook(book.id) }
+                    onClick = { onOpenBook(book.id) },
+                    onManageClick = { onManageBook(book) }
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ContinueReadingHeroSection(
     book: Book,
-    onKeepReading: () -> Unit
+    estimatedTimeLeft: String?,
+    onKeepReading: () -> Unit,
+    onLongPress: () -> Unit
 ) {
     val formatColors = CreaseTheme.colors.formatColors(book.readingMode)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -457,7 +489,10 @@ private fun ContinueReadingHeroSection(
             shadowOffset = 3.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onKeepReading)
+                .combinedClickable(
+                    onClick = onKeepReading,
+                    onLongClick = onLongPress
+                )
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 // Subtle Folded Paper-Corner Accent
@@ -521,7 +556,7 @@ private fun ContinueReadingHeroSection(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = formatProgressSubtitle(book),
+                                text = formatProgressSubtitle(book, estimatedTimeLeft),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -643,10 +678,12 @@ private fun FilterPillsRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ShelfBookCard(
     book: Book,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onManageClick: () -> Unit
 ) {
     val formatColors = CreaseTheme.colors.formatColors(book.readingMode)
     TactileSurface(
@@ -656,7 +693,10 @@ private fun ShelfBookCard(
         shadowOffset = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onManageClick
+            )
     ) {
         Column(
             modifier = Modifier
@@ -690,6 +730,30 @@ private fun ShelfBookCard(
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                 )
+
+                Surface(
+                    shape = CircleShape,
+                    color = CreaseTheme.colors.paperElevated.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, CreaseTheme.colors.tactileInk),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onManageClick)
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Manage ${book.title}",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
 
             Column(
@@ -1257,11 +1321,16 @@ private fun StackedBooksEmptyIllustration(modifier: Modifier = Modifier) {
     }
 }
 
-private fun formatProgressSubtitle(book: Book): String {
-    return if (book.lastReadAt == null && book.currentPage == 0) {
-        "${book.totalPages} pages • Ready to start"
+private fun formatProgressSubtitle(book: Book, estimatedTimeLeft: String?): String {
+    val base = if (book.lastReadAt == null && book.currentPage == 0) {
+        "${book.totalPages} pages"
     } else {
-        "Page ${book.currentPage + 1} of ${book.totalPages} • ${book.progressPercent}%"
+        "Page ${book.currentPage + 1} of ${book.totalPages}"
+    }
+    return if (estimatedTimeLeft != null) {
+        "$base • $estimatedTimeLeft"
+    } else {
+        "$base • Ready to start"
     }
 }
 

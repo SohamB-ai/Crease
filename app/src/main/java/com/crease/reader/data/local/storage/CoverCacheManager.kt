@@ -6,13 +6,17 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
+import com.crease.reader.domain.engine.PdfAccessException
+import com.crease.reader.domain.engine.PdfOpenErrorKind
 import com.crease.reader.domain.usecase.DetectReadingModeUseCase
 import com.crease.reader.domain.usecase.PageVisualSample
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.roundToInt
@@ -44,29 +48,75 @@ class CoverCacheManager @Inject constructor(
         uri: Uri,
         bookId: String
     ): PdfExtractionResult = withContext(pdfExtractDispatcher) {
-        val pfd = safPermissionManager.openReadDescriptor(uri)
-            ?: error("Unable to open PDF descriptor for $uri")
+        val pfd = try {
+            safPermissionManager.openReadDescriptor(uri)
+                ?: throw PdfAccessException(
+                    PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
+                    "Unable to open PDF descriptor for $uri"
+                )
+        } catch (e: PdfAccessException) {
+            throw e
+        } catch (e: SecurityException) {
+            throw PdfAccessException(
+                PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
+                "Missing read permission for $uri",
+                e
+            )
+        } catch (e: FileNotFoundException) {
+            throw PdfAccessException(
+                PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
+                "PDF file not found at $uri",
+                e
+            )
+        }
 
-        pfd.use { descriptor ->
-            PdfRenderer(descriptor).use { renderer ->
-                val totalPages = renderer.pageCount
-                if (totalPages <= 0) {
-                    return@withContext PdfExtractionResult(
-                        totalPages = 0,
-                        coverImagePath = null,
-                        pageSamples = emptyList()
+        var coverPath: String? = null
+        try {
+            pfd.use { descriptor ->
+                val renderer = try {
+                    PdfRenderer(descriptor)
+                } catch (e: SecurityException) {
+                    throw PdfAccessException(
+                        PdfOpenErrorKind.PASSWORD_PROTECTED,
+                        "Password-protected PDFs aren't supported in v1 yet.",
+                        e
+                    )
+                } catch (e: IOException) {
+                    throw PdfAccessException(
+                        PdfOpenErrorKind.CORRUPT_OR_EMPTY,
+                        "Couldn't open this PDF — the file may be damaged.",
+                        e
+                    )
+                } catch (e: IllegalArgumentException) {
+                    throw PdfAccessException(
+                        PdfOpenErrorKind.CORRUPT_OR_EMPTY,
+                        "Couldn't open this PDF — invalid document structure.",
+                        e
                     )
                 }
 
-                val coverPath = renderPageOneWebp(renderer, bookId)
-                val samples = sampleInteriorPages(renderer, totalPages)
+                renderer.use { activeRenderer ->
+                    val totalPages = activeRenderer.pageCount
+                    if (totalPages <= 0) {
+                        throw PdfAccessException(
+                            PdfOpenErrorKind.CORRUPT_OR_EMPTY,
+                            "This PDF has no readable pages."
+                        )
+                    }
 
-                PdfExtractionResult(
-                    totalPages = totalPages,
-                    coverImagePath = coverPath,
-                    pageSamples = samples
-                )
+                    coverPath = renderPageOneWebp(activeRenderer, bookId)
+                    val samples = sampleInteriorPages(activeRenderer, totalPages)
+
+                    PdfExtractionResult(
+                        totalPages = totalPages,
+                        coverImagePath = coverPath,
+                        pageSamples = samples
+                    )
+                }
             }
+        } catch (t: Throwable) {
+            deleteCover(coverPath)
+            throw t
         }
     }
 

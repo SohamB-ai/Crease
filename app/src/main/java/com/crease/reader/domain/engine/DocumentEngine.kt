@@ -10,7 +10,8 @@ data class PageRenderRequest(
     val pageIndex: Int,
     val targetWidthPx: Int,
     val applyAutoCrop: Boolean = true,
-    val bitmapConfig: Bitmap.Config = Bitmap.Config.ARGB_8888
+    val bitmapConfig: Bitmap.Config = Bitmap.Config.ARGB_8888,
+    val prefetchNeighbors: Boolean = true
 )
 
 /**

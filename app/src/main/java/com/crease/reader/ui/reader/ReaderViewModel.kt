@@ -2,6 +2,7 @@ package com.crease.reader.ui.reader
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,13 +10,21 @@ import androidx.navigation.toRoute
 import com.crease.reader.data.local.prefs.ReaderPreferencesDataStore
 import com.crease.reader.domain.engine.DocumentEngine
 import com.crease.reader.domain.engine.PageRenderRequest
+import com.crease.reader.domain.engine.PdfErrorMapper
+import com.crease.reader.domain.engine.PdfOpenErrorKind
 import com.crease.reader.domain.model.Book
+import com.crease.reader.domain.model.OrientationLock
+import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderPreferences
 import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
+import com.crease.reader.domain.model.ReadingSession
 import com.crease.reader.domain.repository.BookRepository
+import com.crease.reader.domain.usecase.EstimateTimeLeftUseCase
+import com.crease.reader.domain.usecase.ResolveReaderAppearanceUseCase
 import com.crease.reader.engine.tactile.HapticFeedbackController
 import com.crease.reader.engine.tactile.PaperFoleyPlayer
+import com.crease.reader.engine.visual.BlueLightMatrixFactory
 import com.crease.reader.ui.navigation.CreaseDestination
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -31,8 +40,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalTime
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.math.max
@@ -48,10 +59,16 @@ data class ReaderUiState(
     val initialManhwaPageAspectRatio: Float? = null,
     val isHudVisible: Boolean = false,
     val isLoading: Boolean = true,
+    val errorKind: PdfOpenErrorKind? = null,
     val errorMessage: String? = null,
     val preferences: ReaderPreferences = ReaderPreferences(),
+    val effectiveTheme: ReaderTheme = ReaderTheme.WARM_CREAM,
+    val effectiveKelvin: Int = 5000,
+    val isUsingBookOverride: Boolean = false,
+    val isSunsetScheduleActive: Boolean = false,
     val autoCropEnabled: Boolean = true,
-    val bookmarkedPages: Set<Int> = emptySet()
+    val bookmarkedPages: Set<Int> = emptySet(),
+    val estimatedTimeLeft: String? = null
 ) {
     val activeReadingMode: ReadingMode
         get() = book?.readingMode ?: ReadingMode.BOOK
@@ -67,9 +84,13 @@ data class ReaderUiState(
         }
 }
 
+sealed interface ReaderEffect {
+    data object NavigateBack : ReaderEffect
+}
+
 /**
- * Coordinates document loading, 3-mode progress persistence, preferences observation,
- * and lifecycle-safe flushing/cleanup for [ReaderScreen].
+ * Coordinates document loading, 3-mode progress persistence, active session logging,
+ * broken-URI relinking, preferences observation, and lifecycle-safe cleanup for [ReaderScreen].
  */
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
@@ -79,16 +100,29 @@ class ReaderViewModel @Inject constructor(
     private val preferencesDataStore: ReaderPreferencesDataStore,
     private val paperFoleyPlayer: PaperFoleyPlayer,
     private val hapticFeedbackController: HapticFeedbackController,
+    private val estimateTimeLeftUseCase: EstimateTimeLeftUseCase,
+    private val resolveReaderAppearanceUseCase: ResolveReaderAppearanceUseCase,
     val volumeKeyController: VolumeKeyController
 ) : ViewModel() {
+
+    private data class PendingKelvinSave(
+        val bookId: String?,
+        val kelvin: Int,
+        val isBookOverride: Boolean
+    )
 
     private val route = savedStateHandle.toRoute<CreaseDestination.Reader>()
 
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
 
+    private val localTimeFlow = MutableStateFlow(LocalTime.now())
+
     private val _jumpToPageEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
     val jumpToPageEvents: SharedFlow<Int> = _jumpToPageEvents.asSharedFlow()
+
+    private val _effects = MutableSharedFlow<ReaderEffect>(extraBufferCapacity = 4)
+    val effects: SharedFlow<ReaderEffect> = _effects.asSharedFlow()
 
     private val aspectRatioCache = ConcurrentHashMap<Int, Float>()
     private val progressTracker = ProgressPersistenceTracker { snapshot ->
@@ -98,21 +132,49 @@ class ReaderViewModel @Inject constructor(
             verticalScrollOffset = snapshot.verticalScrollOffset
         )
     }
+    private val sessionTracker = ReadingSessionTracker(
+        minDurationSeconds = EstimateTimeLeftUseCase.MIN_SESSION_DURATION_SECONDS,
+        elapsedMsProvider = { SystemClock.elapsedRealtime() },
+        wallTimeMsProvider = { System.currentTimeMillis() }
+    )
 
+    private var cachedBookSessions: List<ReadingSession> = emptyList()
+    private var cachedModeSessions: List<ReadingSession> = emptyList()
+
+    private var isLifecycleResumed: Boolean = false
     private var openedUriString: String? = null
     private var openJob: Job? = null
     private var debounceSaveJob: Job? = null
+    private var kelvinDebounceJob: Job? = null
+    private var clockTickerJob: Job? = null
+
+    @Volatile
+    private var pendingKelvinSave: PendingKelvinSave? = null
 
     init {
         observePreferences()
         observeBook()
+        observeLocalClock()
         observeBookmarks()
+        observeSessions()
     }
 
     private fun observePreferences() {
         viewModelScope.launch {
             preferencesDataStore.preferences.collect { prefs ->
-                _uiState.update { it.copy(preferences = prefs) }
+                _uiState.update { state ->
+                    applyResolvedAppearance(state.copy(preferences = prefs))
+                }
+            }
+        }
+    }
+
+    private fun observeLocalClock() {
+        viewModelScope.launch {
+            localTimeFlow.collect { now ->
+                _uiState.update { state ->
+                    applyResolvedAppearance(state, now)
+                }
             }
         }
     }
@@ -121,6 +183,29 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch {
             bookRepository.observeBookmarkedPages(route.bookId).collect { pages ->
                 _uiState.update { it.copy(bookmarkedPages = pages) }
+            }
+        }
+    }
+
+    private fun observeSessions() {
+        viewModelScope.launch {
+            combine(
+                bookRepository.observeAllBooks(),
+                bookRepository.observeSessionsForBook(route.bookId),
+                bookRepository.observeAllReadingSessions()
+            ) { allBooks, bookSessions, allSessions ->
+                val activeMode = allBooks.firstOrNull { it.id == route.bookId }?.readingMode
+                val modeBookIds = if (activeMode != null) {
+                    allBooks.filter { it.readingMode == activeMode }.map { it.id }.toSet()
+                } else {
+                    emptySet()
+                }
+                val modeSessions = allSessions.filter { it.bookId in modeBookIds }
+                bookSessions to modeSessions
+            }.collect { (bookSessions, modeSessions) ->
+                cachedBookSessions = bookSessions
+                cachedModeSessions = modeSessions
+                recomputeEstimatedTimeLeft()
             }
         }
     }
@@ -134,6 +219,7 @@ class ReaderViewModel @Inject constructor(
                             it.copy(
                                 book = null,
                                 isLoading = false,
+                                errorKind = PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
                                 errorMessage = "Book not found in your library."
                             )
                         }
@@ -143,11 +229,14 @@ class ReaderViewModel @Inject constructor(
 
                 val isFirstLoad = openedUriString == null
                 _uiState.update { state ->
-                    state.copy(
-                        book = loadedBook,
-                        autoCropEnabled = if (isFirstLoad) loadedBook.isAutoCropEnabled else state.autoCropEnabled
+                    applyResolvedAppearance(
+                        state.copy(
+                            book = loadedBook,
+                            autoCropEnabled = if (isFirstLoad) loadedBook.isAutoCropEnabled else state.autoCropEnabled
+                        )
                     )
                 }
+                recomputeEstimatedTimeLeft()
 
                 if (openedUriString != loadedBook.uriString) {
                     openedUriString = loadedBook.uriString
@@ -163,6 +252,7 @@ class ReaderViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isLoading = true,
+                    errorKind = null,
                     errorMessage = null
                 )
             }
@@ -177,7 +267,8 @@ class ReaderViewModel @Inject constructor(
                             pageCount = 0,
                             currentPage = 0,
                             isLoading = false,
-                            errorMessage = "This PDF has no readable pages."
+                            errorKind = PdfOpenErrorKind.CORRUPT_OR_EMPTY,
+                            errorMessage = PdfErrorMapper.readerErrorMessage(PdfOpenErrorKind.CORRUPT_OR_EMPTY)
                         )
                     }
                     return@launch
@@ -206,11 +297,16 @@ class ReaderViewModel @Inject constructor(
                         verticalScrollOffset = initialOffset,
                         initialManhwaPageAspectRatio = initialAspectRatio,
                         isLoading = false,
+                        errorKind = null,
                         errorMessage = null
                     )
                 }
+                recomputeEstimatedTimeLeft()
 
-                // Mark book as actively opened so "Continue Reading" reflects it immediately
+                if (isLifecycleResumed) {
+                    sessionTracker.startOrResume(book.id, initialPage)
+                }
+
                 bookRepository.updateReadingProgress(
                     bookId = book.id,
                     currentPage = initialPage,
@@ -219,10 +315,12 @@ class ReaderViewModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
+                val kind = PdfErrorMapper.classify(error)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = formatEngineError(error)
+                        errorKind = kind,
+                        errorMessage = PdfErrorMapper.readerErrorMessage(kind)
                     )
                 }
             }
@@ -242,14 +340,16 @@ class ReaderViewModel @Inject constructor(
         pageIndex: Int,
         targetWidthPx: Int,
         bitmapConfig: Bitmap.Config,
-        applyAutoCrop: Boolean
+        applyAutoCrop: Boolean,
+        prefetchNeighbors: Boolean = true
     ): Bitmap {
         return documentEngine.renderPage(
             PageRenderRequest(
                 pageIndex = pageIndex,
                 targetWidthPx = targetWidthPx,
                 applyAutoCrop = applyAutoCrop,
-                bitmapConfig = bitmapConfig
+                bitmapConfig = bitmapConfig,
+                prefetchNeighbors = prefetchNeighbors
             )
         )
     }
@@ -258,7 +358,8 @@ class ReaderViewModel @Inject constructor(
         pageIndex: Int,
         prefetchWidthPx: Int,
         bitmapConfig: Bitmap.Config,
-        triggerTactile: Boolean = false
+        triggerTactile: Boolean = false,
+        normalizedVelocity: Float = PaperFoleyPlayer.DEFAULT_VELOCITY
     ) {
         val state = _uiState.value
         val activeBook = state.book ?: return
@@ -271,11 +372,13 @@ class ReaderViewModel @Inject constructor(
                 verticalScrollOffset = 0f
             )
         }
+        recomputeEstimatedTimeLeft()
 
         if (triggerTactile) {
             paperFoleyPlayer.playPageTurn(
                 enabled = state.preferences.pageTurnSoundEnabled,
-                volume = state.preferences.pageTurnSoundVolume
+                volume = state.preferences.pageTurnSoundVolume,
+                normalizedVelocity = normalizedVelocity
             )
             hapticFeedbackController.triggerPageSettle(
                 enabled = state.preferences.hapticsEnabled
@@ -289,8 +392,6 @@ class ReaderViewModel @Inject constructor(
         if (prefetchWidthPx > 0) {
             viewModelScope.launch {
                 runCatching {
-                    // Ensures PageBitmapLruCache triggers neighbor prefetching (page - 1, page + 1)
-                    // even when the settled page itself was served from cache.
                     documentEngine.renderPage(
                         PageRenderRequest(
                             pageIndex = clampedPage,
@@ -317,6 +418,7 @@ class ReaderViewModel @Inject constructor(
                 verticalScrollOffset = clampedOffset
             )
         }
+        recomputeEstimatedTimeLeft()
 
         if (progressTracker.stage(activeBook.id, clampedPage, clampedOffset)) {
             scheduleDebouncedSave()
@@ -343,6 +445,7 @@ class ReaderViewModel @Inject constructor(
                 verticalScrollOffset = 0f
             )
         }
+        recomputeEstimatedTimeLeft()
         _jumpToPageEvents.tryEmit(clampedPage)
 
         if (progressTracker.stage(activeBook.id, clampedPage, 0f)) {
@@ -351,11 +454,115 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun onSelectTheme(theme: ReaderTheme) {
-        _uiState.update {
-            it.copy(preferences = it.preferences.copy(globalTheme = theme))
+        val state = _uiState.value
+        if (state.isUsingBookOverride) {
+            val activeBook = state.book ?: return
+            val updatedBook = activeBook.copy(customThemeOverride = theme)
+            _uiState.update { current ->
+                applyResolvedAppearance(current.copy(book = updatedBook))
+            }
+            viewModelScope.launch(NonCancellable) {
+                bookRepository.updateBookThemeOverride(activeBook.id, theme)
+            }
+        } else {
+            val updatedPrefs = state.preferences.copy(globalTheme = theme)
+            _uiState.update { current ->
+                applyResolvedAppearance(current.copy(preferences = updatedPrefs))
+            }
+            viewModelScope.launch(NonCancellable) {
+                preferencesDataStore.setGlobalTheme(theme)
+            }
         }
-        viewModelScope.launch {
-            preferencesDataStore.setGlobalTheme(theme)
+    }
+
+    fun onSetKelvinTemperature(kelvin: Int) {
+        val state = _uiState.value
+        val clamped = kelvin.coerceIn(
+            BlueLightMatrixFactory.MIN_KELVIN,
+            BlueLightMatrixFactory.MAX_KELVIN
+        )
+        val useBookOverride = state.isUsingBookOverride && state.book != null
+        val pending = PendingKelvinSave(
+            bookId = if (useBookOverride) state.book?.id else null,
+            kelvin = clamped,
+            isBookOverride = useBookOverride
+        )
+        pendingKelvinSave = pending
+
+        _uiState.update { current ->
+            applyResolvedAppearance(current)
+        }
+
+        kelvinDebounceJob?.cancel()
+        kelvinDebounceJob = viewModelScope.launch {
+            delay(KELVIN_SAVE_DEBOUNCE_MS)
+            val snapshot = pendingKelvinSave
+            if (snapshot === pending) {
+                runCatching { persistKelvinSave(snapshot) }
+                if (pendingKelvinSave === snapshot) {
+                    pendingKelvinSave = null
+                }
+            }
+        }
+    }
+
+    fun onToggleBookOverride() {
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        kelvinDebounceJob?.cancel()
+        pendingKelvinSave = null
+
+        if (state.isUsingBookOverride) {
+            val updatedBook = activeBook.copy(
+                customThemeOverride = null,
+                customKelvinOverride = null
+            )
+            _uiState.update { current ->
+                applyResolvedAppearance(current.copy(book = updatedBook))
+            }
+            viewModelScope.launch(NonCancellable) {
+                bookRepository.updateBookAppearanceOverride(activeBook.id, null, null)
+            }
+        } else {
+            val snapshotTheme = state.effectiveTheme
+            val snapshotKelvin = state.effectiveKelvin.coerceIn(
+                BlueLightMatrixFactory.MIN_KELVIN,
+                BlueLightMatrixFactory.MAX_KELVIN
+            )
+            val updatedBook = activeBook.copy(
+                customThemeOverride = snapshotTheme,
+                customKelvinOverride = snapshotKelvin
+            )
+            _uiState.update { current ->
+                applyResolvedAppearance(current.copy(book = updatedBook))
+            }
+            viewModelScope.launch(NonCancellable) {
+                bookRepository.updateBookAppearanceOverride(
+                    bookId = activeBook.id,
+                    themeOverride = snapshotTheme,
+                    kelvinOverride = snapshotKelvin
+                )
+            }
+        }
+    }
+
+    fun onResetBookAppearanceOverride() {
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        kelvinDebounceJob?.cancel()
+        if (pendingKelvinSave?.isBookOverride == true) {
+            pendingKelvinSave = null
+        }
+
+        val updatedBook = activeBook.copy(
+            customThemeOverride = null,
+            customKelvinOverride = null
+        )
+        _uiState.update { current ->
+            applyResolvedAppearance(current.copy(book = updatedBook))
+        }
+        viewModelScope.launch(NonCancellable) {
+            bookRepository.updateBookAppearanceOverride(activeBook.id, null, null)
         }
     }
 
@@ -414,6 +621,33 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun onCycleOrientationLock() {
+        val nextLock = when (_uiState.value.preferences.orientationLock) {
+            OrientationLock.SYSTEM -> OrientationLock.PORTRAIT
+            OrientationLock.PORTRAIT -> OrientationLock.LANDSCAPE
+            OrientationLock.LANDSCAPE -> OrientationLock.SYSTEM
+        }
+        _uiState.update {
+            it.copy(preferences = it.preferences.copy(orientationLock = nextLock))
+        }
+        viewModelScope.launch {
+            preferencesDataStore.setOrientationLock(nextLock)
+        }
+    }
+
+    fun onTogglePageTurnStyle() {
+        val nextStyle = when (_uiState.value.preferences.pageTurnStyle) {
+            PageTurnStyle.CURL -> PageTurnStyle.SLIDE
+            PageTurnStyle.SLIDE -> PageTurnStyle.CURL
+        }
+        _uiState.update {
+            it.copy(preferences = it.preferences.copy(pageTurnStyle = nextStyle))
+        }
+        viewModelScope.launch {
+            preferencesDataStore.setPageTurnStyle(nextStyle)
+        }
+    }
+
     fun onCycleMode() {
         val nextMode = when (_uiState.value.activeReadingMode) {
             ReadingMode.BOOK -> ReadingMode.MANGA
@@ -435,11 +669,35 @@ class ReaderViewModel @Inject constructor(
                 verticalScrollOffset = nextOffset
             )
         }
+        recomputeEstimatedTimeLeft()
 
         viewModelScope.launch(NonCancellable) {
             progressTracker.stage(activeBook.id, state.currentPage, nextOffset)
             progressTracker.flushIfDirty()
             bookRepository.updateReadingMode(activeBook.id, newMode)
+        }
+    }
+
+    fun onRelinkPdf(newUri: Uri) {
+        val activeBook = _uiState.value.book ?: return
+        viewModelScope.launch {
+            // Reset openedUriString so observing or reloading opens the newly linked URI
+            openedUriString = newUri.toString()
+            bookRepository.relinkBookUri(activeBook.id, newUri)
+            val updatedBook = activeBook.copy(uriString = newUri.toString())
+            _uiState.update { it.copy(book = updatedBook) }
+            openDocument(updatedBook)
+        }
+    }
+
+    fun onRemoveBrokenBook() {
+        val activeBook = _uiState.value.book ?: run {
+            _effects.tryEmit(ReaderEffect.NavigateBack)
+            return
+        }
+        viewModelScope.launch(NonCancellable) {
+            bookRepository.deleteBook(activeBook.id)
+            _effects.emit(ReaderEffect.NavigateBack)
         }
     }
 
@@ -449,11 +707,130 @@ class ReaderViewModel @Inject constructor(
         openDocument(activeBook)
     }
 
+    fun onReaderResumed() {
+        isLifecycleResumed = true
+        startLocalClockTicker()
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        if (!state.isLoading && state.errorMessage == null && state.pageCount > 0) {
+            sessionTracker.startOrResume(activeBook.id, state.currentPage)
+        }
+    }
+
+    fun onReaderPaused() {
+        isLifecycleResumed = false
+        stopLocalClockTicker()
+        flushProgressAndSession()
+    }
+
     fun flushProgressImmediately() {
+        flushProgressAndSession()
+    }
+
+    private fun startLocalClockTicker() {
+        clockTickerJob?.cancel()
+        localTimeFlow.value = LocalTime.now()
+        clockTickerJob = viewModelScope.launch {
+            while (true) {
+                delay(LOCAL_CLOCK_TICK_MS)
+                localTimeFlow.value = LocalTime.now()
+            }
+        }
+    }
+
+    private fun stopLocalClockTicker() {
+        clockTickerJob?.cancel()
+        clockTickerJob = null
+    }
+
+    private fun applyResolvedAppearance(
+        state: ReaderUiState,
+        now: LocalTime = localTimeFlow.value
+    ): ReaderUiState {
+        val pending = pendingKelvinSave
+        val effectiveBook = if (
+            pending != null &&
+            pending.isBookOverride &&
+            state.book != null &&
+            state.book.id == pending.bookId
+        ) {
+            state.book.copy(customKelvinOverride = pending.kelvin)
+        } else {
+            state.book
+        }
+        val effectivePrefs = if (pending != null && !pending.isBookOverride) {
+            state.preferences.copy(kelvinTemperature = pending.kelvin)
+        } else {
+            state.preferences
+        }
+        val resolved = resolveReaderAppearanceUseCase(
+            book = effectiveBook,
+            preferences = effectivePrefs,
+            now = now
+        )
+        return state.copy(
+            book = effectiveBook,
+            preferences = effectivePrefs,
+            effectiveTheme = resolved.theme,
+            effectiveKelvin = resolved.kelvin,
+            isUsingBookOverride = resolved.isUsingBookOverride,
+            isSunsetScheduleActive = resolved.isSunsetScheduleActive
+        )
+    }
+
+    private suspend fun persistKelvinSave(pending: PendingKelvinSave) {
+        if (pending.isBookOverride) {
+            val targetBookId = pending.bookId ?: return
+            bookRepository.updateBookKelvinOverride(targetBookId, pending.kelvin)
+        } else {
+            preferencesDataStore.setKelvinTemperature(pending.kelvin)
+        }
+    }
+
+    private fun flushProgressAndSession() {
         debounceSaveJob?.cancel()
+        kelvinDebounceJob?.cancel()
+        val pendingKelvin = pendingKelvinSave
+        val currentPage = _uiState.value.currentPage
+        val completedSession = sessionTracker.pauseAndCollect(currentPage)
         viewModelScope.launch(NonCancellable) {
             runCatching { progressTracker.flushIfDirty() }
+            if (pendingKelvin != null) {
+                runCatching { persistKelvinSave(pendingKelvin) }
+                if (pendingKelvinSave === pendingKelvin) {
+                    pendingKelvinSave = null
+                }
+            }
+            if (completedSession != null) {
+                runCatching {
+                    bookRepository.recordReadingSession(
+                        bookId = completedSession.bookId,
+                        startPage = completedSession.startPage,
+                        endPage = completedSession.endPage,
+                        durationSeconds = completedSession.durationSeconds,
+                        startedAt = completedSession.startedAt
+                    )
+                }
+            }
         }
+    }
+
+    private fun recomputeEstimatedTimeLeft() {
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        val totalPages = if (state.pageCount > 0) state.pageCount else activeBook.totalPages
+        if (totalPages <= 0) return
+
+        val snapshotBook = activeBook.copy(
+            totalPages = totalPages,
+            currentPage = state.currentPage
+        )
+        val eta = estimateTimeLeftUseCase.formatTimeLeft(
+            book = snapshotBook,
+            bookSessions = cachedBookSessions,
+            modeSessions = cachedModeSessions
+        )
+        _uiState.update { it.copy(estimatedTimeLeft = eta) }
     }
 
     private fun scheduleDebouncedSave() {
@@ -464,20 +841,30 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    private fun formatEngineError(error: Throwable): String {
-        val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
-        return if (detail != null) {
-            "Unable to open or render this PDF.\n$detail"
-        } else {
-            "Unable to open or render this PDF. Please verify the file still exists and has read permission."
-        }
-    }
-
     override fun onCleared() {
         openJob?.cancel()
         debounceSaveJob?.cancel()
+        kelvinDebounceJob?.cancel()
+        stopLocalClockTicker()
+        val pendingKelvin = pendingKelvinSave
+        pendingKelvinSave = null
+        val completedSession = sessionTracker.pauseAndCollect(_uiState.value.currentPage)
         CoroutineScope(SupervisorJob() + Dispatchers.IO + NonCancellable).launch {
             runCatching { progressTracker.flushIfDirty() }
+            if (pendingKelvin != null) {
+                runCatching { persistKelvinSave(pendingKelvin) }
+            }
+            if (completedSession != null) {
+                runCatching {
+                    bookRepository.recordReadingSession(
+                        bookId = completedSession.bookId,
+                        startPage = completedSession.startPage,
+                        endPage = completedSession.endPage,
+                        durationSeconds = completedSession.durationSeconds,
+                        startedAt = completedSession.startedAt
+                    )
+                }
+            }
             runCatching { documentEngine.close() }
         }
         super.onCleared()
@@ -485,5 +872,7 @@ class ReaderViewModel @Inject constructor(
 
     private companion object {
         const val PROGRESS_SAVE_DEBOUNCE_MS = 400L
+        const val KELVIN_SAVE_DEBOUNCE_MS = 150L
+        const val LOCAL_CLOCK_TICK_MS = 30_000L
     }
 }

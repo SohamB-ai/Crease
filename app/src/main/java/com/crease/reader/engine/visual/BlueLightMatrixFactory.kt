@@ -4,14 +4,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import com.crease.reader.domain.model.ReaderTheme
+import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
  * Produces hardware-accelerated 4x5 [ColorMatrix] and [ColorFilter] presets for Crease's
- * 5 eye-comfort reading themes, plus matching letterbox canvas backgrounds and pure-Kotlin
- * RGB evaluation helpers for deterministic unit verification.
+ * 5 eye-comfort reading themes and continuous Kelvin warmth scaling (2700K–6500K), plus
+ * matching letterbox canvas backgrounds and pure-Kotlin RGB evaluation helpers for
+ * deterministic unit verification.
  */
 object BlueLightMatrixFactory {
+
+    const val MIN_KELVIN = 2700
+    const val MAX_KELVIN = 6500
+    const val NEUTRAL_KELVIN = 6500
 
     private const val LUMA_RED = 0.299f
     private const val LUMA_GREEN = 0.587f
@@ -23,6 +30,77 @@ object BlueLightMatrixFactory {
     private val SOFT_SEPIA_BG = Color(0xFFEFE3C8)
     private val MATTE_EINK_BG = Color(0xFFECECE8)
     private val OLED_CHARCOAL_BG = Color(0xFF141414)
+
+    private val NEUTRAL_RAW_RGB = rawTannerHellandRgb(NEUTRAL_KELVIN / 100.0)
+
+    /**
+     * Clamps [kelvin] to the supported eye-comfort temperature range `[MIN_KELVIN, MAX_KELVIN]`.
+     */
+    fun clampKelvin(kelvin: Int): Int = kelvin.coerceIn(MIN_KELVIN, MAX_KELVIN)
+
+    /**
+     * Computes normalized `(scaleR, scaleG, scaleB)` multipliers in `[0f, 1f]` using Tanner
+     * Helland's Kelvin-to-RGB curve (`T = clampedKelvin / 100.0`) normalized against `6500K`
+     * so `6500K` maps cleanly to `(1.0f, 1.0f, 1.0f)` while warmer temperatures monotonically
+     * attenuate green and blue wavelengths without washing out full-color Manhwa contrast.
+     */
+    fun kelvinToRgbScales(kelvin: Int): Triple<Float, Float, Float> {
+        val clamped = clampKelvin(kelvin)
+        if (clamped >= NEUTRAL_KELVIN) {
+            return Triple(1f, 1f, 1f)
+        }
+        val (rawR, rawG, rawB) = rawTannerHellandRgb(clamped / 100.0)
+        val scaleR = (rawR / NEUTRAL_RAW_RGB.first).toFloat().coerceIn(0f, 1f)
+        val scaleG = (rawG / NEUTRAL_RAW_RGB.second).toFloat().coerceIn(0f, 1f)
+        val scaleB = (rawB / NEUTRAL_RAW_RGB.third).toFloat().coerceIn(0f, 1f)
+        return Triple(scaleR, scaleG, scaleB)
+    }
+
+    /**
+     * Returns a 20-element 4x5 diagonal scaling matrix for [kelvin], or `null` when
+     * `clampKelvin(kelvin) >= NEUTRAL_KELVIN`.
+     */
+    fun createKelvinMatrixValues(kelvin: Int): FloatArray? {
+        val clamped = clampKelvin(kelvin)
+        if (clamped >= NEUTRAL_KELVIN) return null
+        val (scaleR, scaleG, scaleB) = kelvinToRgbScales(clamped)
+        return floatArrayOf(
+            scaleR, 0f, 0f, 0f, 0f,
+            0f, scaleG, 0f, 0f, 0f,
+            0f, 0f, scaleB, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    }
+
+    /**
+     * Composes two 20-element Android 4x5 row-major color matrices (`outer * inner`), where
+     * column 4 translations operate in `[0, 255]` scale.
+     */
+    fun multiplyColorMatrices(outer: FloatArray, inner: FloatArray): FloatArray {
+        require(outer.size == MATRIX_ELEMENT_COUNT) {
+            "Expected $MATRIX_ELEMENT_COUNT elements in outer ColorMatrix, got ${outer.size}"
+        }
+        require(inner.size == MATRIX_ELEMENT_COUNT) {
+            "Expected $MATRIX_ELEMENT_COUNT elements in inner ColorMatrix, got ${inner.size}"
+        }
+        val result = FloatArray(MATRIX_ELEMENT_COUNT)
+        for (row in 0 until 4) {
+            val rowOffset = row * 5
+            for (col in 0 until 4) {
+                var sum = 0f
+                for (k in 0 until 4) {
+                    sum += outer[rowOffset + k] * inner[k * 5 + col]
+                }
+                result[rowOffset + col] = sum
+            }
+            var translation = outer[rowOffset + 4]
+            for (k in 0 until 4) {
+                translation += outer[rowOffset + k] * inner[k * 5 + 4]
+            }
+            result[rowOffset + 4] = translation
+        }
+        return result
+    }
 
     /**
      * Returns the 20-element 4x5 row-major [ColorMatrix] array for [theme], or `null` for
@@ -57,16 +135,47 @@ object BlueLightMatrixFactory {
     }
 
     /**
+     * Composes [theme] with a continuous [kelvin] warmth filter, returning `null` only when
+     * `theme == ReaderTheme.ORIGINAL` and `clampKelvin(kelvin) == NEUTRAL_KELVIN`.
+     */
+    fun createMatrixValues(theme: ReaderTheme, kelvin: Int): FloatArray? {
+        val clamped = clampKelvin(kelvin)
+        if (clamped == NEUTRAL_KELVIN) {
+            return createMatrixValues(theme)
+        }
+        val kelvinMatrix = createKelvinMatrixValues(clamped) ?: return createMatrixValues(theme)
+        if (theme == ReaderTheme.ORIGINAL) {
+            return kelvinMatrix
+        }
+        val themeMatrix = createMatrixValues(theme) ?: return kelvinMatrix
+        return multiplyColorMatrices(kelvinMatrix, themeMatrix)
+    }
+
+    /**
      * Returns the Compose [ColorMatrix] for [theme], or `null` for [ReaderTheme.ORIGINAL].
      */
     fun createColorMatrix(theme: ReaderTheme): ColorMatrix? =
         createMatrixValues(theme)?.let(::ColorMatrix)
 
     /**
+     * Returns the Compose [ColorMatrix] combining [theme] and [kelvin], or `null` when both
+     * are identity.
+     */
+    fun createColorMatrix(theme: ReaderTheme, kelvin: Int): ColorMatrix? =
+        createMatrixValues(theme, kelvin)?.let(::ColorMatrix)
+
+    /**
      * Returns the Compose [ColorFilter] for [theme], or `null` for [ReaderTheme.ORIGINAL].
      */
     fun createColorFilter(theme: ReaderTheme): ColorFilter? =
         createColorMatrix(theme)?.let { ColorFilter.colorMatrix(it) }
+
+    /**
+     * Returns the Compose [ColorFilter] combining [theme] and [kelvin], or `null` when both
+     * are identity.
+     */
+    fun createColorFilter(theme: ReaderTheme, kelvin: Int): ColorFilter? =
+        createColorMatrix(theme, kelvin)?.let { ColorFilter.colorMatrix(it) }
 
     /**
      * Returns the letterbox/canvas background [Color] matching [theme]'s remapped paper tone.
@@ -80,10 +189,45 @@ object BlueLightMatrixFactory {
     }
 
     /**
+     * Returns the letterbox/canvas background [Color] matching [theme] scaled by [kelvin]
+     * so canvas margins match filtered PDF pages with zero visible seam.
+     */
+    fun canvasBackgroundColor(theme: ReaderTheme, kelvin: Int): Color {
+        val base = canvasBackgroundColor(theme)
+        val clamped = clampKelvin(kelvin)
+        if (clamped >= NEUTRAL_KELVIN) {
+            return base
+        }
+        val (scaleR, scaleG, scaleB) = kelvinToRgbScales(clamped)
+        return Color(
+            red = (base.red * scaleR).coerceIn(0f, 1f),
+            green = (base.green * scaleG).coerceIn(0f, 1f),
+            blue = (base.blue * scaleB).coerceIn(0f, 1f),
+            alpha = base.alpha
+        )
+    }
+
+    /**
      * Transforms an 8-bit `(r, g, b)` color using [theme]'s exact 4x5 [ColorMatrix] values.
      */
     fun transformRgb(theme: ReaderTheme, r: Int, g: Int, b: Int): Triple<Int, Int, Int> {
         val values = createMatrixValues(theme)
+            ?: return Triple(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+        return applyColorMatrixValues(values, r, g, b)
+    }
+
+    /**
+     * Transforms an 8-bit `(r, g, b)` color using the composed `[theme, kelvin]` 4x5
+     * [ColorMatrix] values.
+     */
+    fun transformRgb(
+        theme: ReaderTheme,
+        kelvin: Int,
+        r: Int,
+        g: Int,
+        b: Int
+    ): Triple<Int, Int, Int> {
+        val values = createMatrixValues(theme, kelvin)
             ?: return Triple(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
         return applyColorMatrixValues(values, r, g, b)
     }
@@ -109,6 +253,25 @@ object BlueLightMatrixFactory {
             .roundToInt().coerceIn(0, 255)
 
         return Triple(outR, outG, outB)
+    }
+
+    private fun rawTannerHellandRgb(tempHundreds: Double): Triple<Double, Double, Double> {
+        val red = if (tempHundreds <= 66.0) {
+            255.0
+        } else {
+            (329.698727446 * (tempHundreds - 60.0).pow(-0.1332047592)).coerceIn(0.0, 255.0)
+        }
+        val green = if (tempHundreds <= 66.0) {
+            (99.4708025861 * ln(tempHundreds) - 161.1195681661).coerceIn(0.0, 255.0)
+        } else {
+            (288.1221695283 * (tempHundreds - 60.0).pow(-0.0755148492)).coerceIn(0.0, 255.0)
+        }
+        val blue = when {
+            tempHundreds >= 66.0 -> 255.0
+            tempHundreds <= 19.0 -> 0.0
+            else -> (138.5177312231 * ln(tempHundreds - 10.0) - 305.0447927307).coerceIn(0.0, 255.0)
+        }
+        return Triple(red, green, blue)
     }
 
     private fun diagonalAffineMatrix(

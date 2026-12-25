@@ -3,7 +3,9 @@ package com.crease.reader.domain.repository
 import android.net.Uri
 import com.crease.reader.domain.model.Book
 import com.crease.reader.domain.model.ImportCandidate
+import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
+import com.crease.reader.domain.model.ReadingSession
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -29,11 +31,29 @@ interface BookRepository {
     )
     suspend fun updateReadingMode(bookId: String, readingMode: ReadingMode)
     suspend fun updateAutoCropEnabled(bookId: String, enabled: Boolean)
+    suspend fun updateBookThemeOverride(bookId: String, themeOverride: ReaderTheme?)
+    suspend fun updateBookKelvinOverride(bookId: String, kelvinOverride: Int?)
+    suspend fun updateBookAppearanceOverride(
+        bookId: String,
+        themeOverride: ReaderTheme?,
+        kelvinOverride: Int?
+    )
+    suspend fun renameBook(bookId: String, newTitle: String)
+    suspend fun relinkBookUri(bookId: String, newUri: Uri)
     fun observeBookmarkedPages(bookId: String): Flow<Set<Int>>
     suspend fun toggleBookmark(
         bookId: String,
         pageNumber: Int,
         scrollOffset: Float = 0f
+    )
+    fun observeAllReadingSessions(): Flow<List<ReadingSession>>
+    fun observeSessionsForBook(bookId: String): Flow<List<ReadingSession>>
+    suspend fun recordReadingSession(
+        bookId: String,
+        startPage: Int,
+        endPage: Int,
+        durationSeconds: Int,
+        startedAt: Long
     )
     suspend fun deleteBook(bookId: String)
 }

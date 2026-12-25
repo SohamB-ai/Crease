@@ -28,3 +28,20 @@ enum class ReaderTheme {
     MATTE_EINK,
     OLED_CHARCOAL
 }
+
+/**
+ * Screen orientation lock preference while inside the Reader.
+ */
+enum class OrientationLock {
+    SYSTEM,
+    PORTRAIT,
+    LANDSCAPE
+}
+
+/**
+ * Page turn animation style used by paged reading modes (Book & Manga).
+ */
+enum class PageTurnStyle {
+    CURL,
+    SLIDE
+}

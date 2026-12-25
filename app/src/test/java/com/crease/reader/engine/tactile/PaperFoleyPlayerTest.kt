@@ -1,12 +1,14 @@
 package com.crease.reader.engine.tactile
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 class PaperFoleyPlayerTest {
@@ -24,7 +26,9 @@ class PaperFoleyPlayerTest {
     }
 
     @Test
-    fun clampRateAndNaturalRateStayWithinSubtleRange() {
+    fun clampRateAndNaturalRateStayWithinVelocityRange() {
+        assertEquals(0.90f, PaperFoleyPlayer.MIN_RATE, 0.0001f)
+        assertEquals(1.12f, PaperFoleyPlayer.MAX_RATE, 0.0001f)
         assertEquals(PaperFoleyPlayer.MIN_RATE, PaperFoleyPlayer.clampRate(0.5f), 0.0001f)
         assertEquals(PaperFoleyPlayer.MAX_RATE, PaperFoleyPlayer.clampRate(1.8f), 0.0001f)
         assertEquals(1.0f, PaperFoleyPlayer.clampRate(Float.NaN), 0.0001f)
@@ -41,16 +45,141 @@ class PaperFoleyPlayerTest {
     }
 
     @Test
+    fun clampVelocityHandlesBoundsAndNaN() {
+        assertEquals(0f, PaperFoleyPlayer.clampVelocity(-0.25f), 0.0001f)
+        assertEquals(0f, PaperFoleyPlayer.clampVelocity(Float.NEGATIVE_INFINITY), 0.0001f)
+        assertEquals(1f, PaperFoleyPlayer.clampVelocity(1.75f), 0.0001f)
+        assertEquals(1f, PaperFoleyPlayer.clampVelocity(Float.POSITIVE_INFINITY), 0.0001f)
+        assertEquals(PaperFoleyPlayer.DEFAULT_VELOCITY, PaperFoleyPlayer.clampVelocity(Float.NaN), 0.0001f)
+        assertEquals(0f, PaperFoleyPlayer.clampVelocity(0f), 0.0001f)
+        assertEquals(0.45f, PaperFoleyPlayer.clampVelocity(0.45f), 0.0001f)
+        assertEquals(1f, PaperFoleyPlayer.clampVelocity(1f), 0.0001f)
+    }
+
+    @Test
+    fun rateAndVolumeScaleAndEffectiveVolumeMapLinearlyWithVelocity() {
+        assertEquals(0.90f, PaperFoleyPlayer.rateForVelocity(0f), 0.0001f)
+        assertEquals(1.01f, PaperFoleyPlayer.rateForVelocity(0.5f), 0.0001f)
+        assertEquals(1.12f, PaperFoleyPlayer.rateForVelocity(1f), 0.0001f)
+        assertEquals(
+            PaperFoleyPlayer.rateForVelocity(PaperFoleyPlayer.DEFAULT_VELOCITY),
+            PaperFoleyPlayer.rateForVelocity(Float.NaN),
+            0.0001f
+        )
+
+        assertEquals(0.82f, PaperFoleyPlayer.volumeScaleForVelocity(0f), 0.0001f)
+        assertEquals(0.91f, PaperFoleyPlayer.volumeScaleForVelocity(0.5f), 0.0001f)
+        assertEquals(1.00f, PaperFoleyPlayer.volumeScaleForVelocity(1f), 0.0001f)
+        assertEquals(
+            PaperFoleyPlayer.volumeScaleForVelocity(PaperFoleyPlayer.DEFAULT_VELOCITY),
+            PaperFoleyPlayer.volumeScaleForVelocity(Float.NaN),
+            0.0001f
+        )
+
+        assertEquals(0.82f, PaperFoleyPlayer.effectiveVolume(1.0f, 0f), 0.0001f)
+        assertEquals(1.00f, PaperFoleyPlayer.effectiveVolume(1.0f, 1f), 0.0001f)
+        assertEquals(0.65f * 0.82f, PaperFoleyPlayer.effectiveVolume(0.65f, 0f), 0.0001f)
+        assertEquals(0.65f, PaperFoleyPlayer.effectiveVolume(0.65f, 1f), 0.0001f)
+        assertEquals(0f, PaperFoleyPlayer.effectiveVolume(0f, 1f), 0.0001f)
+        assertEquals(0f, PaperFoleyPlayer.effectiveVolume(Float.NaN, 1f), 0.0001f)
+    }
+
+    @Test
+    fun normalizeDragVelocityPxPerSecHandlesDirectionOverflowAndNonFinite() {
+        assertEquals(0f, PaperFoleyPlayer.normalizeDragVelocityPxPerSec(0f), 0.0001f)
+        assertEquals(0.5f, PaperFoleyPlayer.normalizeDragVelocityPxPerSec(2250f), 0.0001f)
+        assertEquals(0.5f, PaperFoleyPlayer.normalizeDragVelocityPxPerSec(-2250f), 0.0001f)
+        assertEquals(1f, PaperFoleyPlayer.normalizeDragVelocityPxPerSec(4500f), 0.0001f)
+        assertEquals(1f, PaperFoleyPlayer.normalizeDragVelocityPxPerSec(-9000f), 0.0001f)
+        assertEquals(1f, PaperFoleyPlayer.normalizeDragVelocityPxPerSec(9000f), 0.0001f)
+        assertEquals(
+            PaperFoleyPlayer.DEFAULT_VELOCITY,
+            PaperFoleyPlayer.normalizeDragVelocityPxPerSec(Float.NaN),
+            0.0001f
+        )
+        assertEquals(
+            PaperFoleyPlayer.DEFAULT_VELOCITY,
+            PaperFoleyPlayer.normalizeDragVelocityPxPerSec(Float.POSITIVE_INFINITY),
+            0.0001f
+        )
+        assertEquals(
+            PaperFoleyPlayer.DEFAULT_VELOCITY,
+            PaperFoleyPlayer.normalizeDragVelocityPxPerSec(Float.NEGATIVE_INFINITY),
+            0.0001f
+        )
+        assertEquals(
+            PaperFoleyPlayer.DEFAULT_VELOCITY,
+            PaperFoleyPlayer.normalizeDragVelocityPxPerSec(1500f, maxSwipePxPerSec = 0f),
+            0.0001f
+        )
+    }
+
+    @Test
+    fun foleyClipSelectorNeverRepeatsConsecutivelyAndCoversAllFiveIndices() {
+        val selector = FoleyClipSelector(
+            clipCount = PaperFoleyPlayer.CLIP_COUNT,
+            random = Random(42)
+        )
+        val seen = mutableSetOf<Int>()
+        var previous = -1
+
+        repeat(200) {
+            val next = selector.nextClipIndex()
+            assertTrue("Index $next out of bounds", next in 0 until PaperFoleyPlayer.CLIP_COUNT)
+            if (previous >= 0) {
+                assertNotEquals("Clip index $next repeated consecutively", previous, next)
+            }
+            seen.add(next)
+            previous = next
+        }
+
+        assertEquals(setOf(0, 1, 2, 3, 4), seen)
+
+        val singleClipSelector = FoleyClipSelector(clipCount = 1, random = Random(1))
+        repeat(10) {
+            assertEquals(0, singleClipSelector.nextClipIndex())
+        }
+        val zeroClipSelector = FoleyClipSelector(clipCount = 0, random = Random(1))
+        assertEquals(0, zeroClipSelector.nextClipIndex())
+    }
+
+    @Test
     fun pageTurnSoftWavExistsUnder25KbWithValidRiffPcmHeader() {
-        val wavFile = listOf(
-            "src/main/res/raw/page_turn_soft.wav",
-            "app/src/main/res/raw/page_turn_soft.wav"
+        val wavFile = resolveRawWav("page_turn_soft.wav")
+        assertNotNull("Expected res/raw/page_turn_soft.wav to exist", wavFile)
+        assertValidPcmWav(wavFile!!.readBytes(), requireDurationWindow = false)
+    }
+
+    @Test
+    fun allFiveMultiClipPaperFoleyWavsAreDistinctNonSilentAndValid() {
+        val fileNames = (1..PaperFoleyPlayer.CLIP_COUNT).map { "page_turn_soft_$it.wav" }
+        val byteContents = mutableListOf<ByteArray>()
+
+        for (name in fileNames) {
+            val wavFile = resolveRawWav(name)
+            assertNotNull("Expected res/raw/$name to exist", wavFile)
+            val bytes = wavFile!!.readBytes()
+            assertValidPcmWav(bytes, requireDurationWindow = true)
+            byteContents.add(bytes)
+        }
+
+        for (i in byteContents.indices) {
+            for (j in i + 1 until byteContents.size) {
+                assertTrue(
+                    "Expected ${fileNames[i]} and ${fileNames[j]} to have distinct byte contents",
+                    !byteContents[i].contentEquals(byteContents[j])
+                )
+            }
+        }
+    }
+
+    private fun resolveRawWav(fileName: String): File? =
+        listOf(
+            "src/main/res/raw/$fileName",
+            "app/src/main/res/raw/$fileName"
         ).map(::File).firstOrNull { it.exists() }
 
-        assertNotNull("Expected res/raw/page_turn_soft.wav to exist", wavFile)
-        val file = wavFile!!
-        val bytes = file.readBytes()
-
+    private fun assertValidPcmWav(bytes: ByteArray, requireDurationWindow: Boolean) {
         assertTrue("WAV file should be > 44 bytes, was ${bytes.size}", bytes.size > 44)
         assertTrue("WAV file should be < 25KB, was ${bytes.size}", bytes.size < 25 * 1024)
 
@@ -75,5 +204,28 @@ class PaperFoleyPlayerTest {
         assertEquals("Expected 16-bit PCM", 16, bitsPerSample)
         assertEquals("data", dataChunkId)
         assertEquals(bytes.size - 44, dataSize)
+        assertEquals(0, dataSize % 2)
+
+        val sampleCount = dataSize / 2
+        val durationMs = sampleCount * 1000.0 / sampleRate
+        if (requireDurationWindow) {
+            assertTrue(
+                "Expected duration in [100ms, 190ms], got ${durationMs}ms",
+                durationMs in 100.0..190.0
+            )
+        }
+
+        val sampleBuffer = ByteBuffer.wrap(bytes, 44, dataSize).order(ByteOrder.LITTLE_ENDIAN)
+        var peak = 0
+        var sumSq = 0.0
+        for (i in 0 until sampleCount) {
+            val sample = sampleBuffer.getShort().toInt()
+            val absSample = kotlin.math.abs(sample)
+            if (absSample > peak) peak = absSample
+            sumSq += sample.toDouble() * sample.toDouble()
+        }
+        val rms = sqrt(sumSq / sampleCount)
+        assertTrue("WAV clip must be non-silent (peak > 0), peak=$peak", peak > 0)
+        assertTrue("WAV clip must be non-silent (rms > 0), rms=$rms", rms > 0.0)
     }
 }

@@ -7,8 +7,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class BlueLightMatrixFactoryTest {
 
@@ -121,6 +123,143 @@ class BlueLightMatrixFactoryTest {
     @Test(expected = IllegalArgumentException::class)
     fun applyColorMatrixValuesRejectsInvalidArrayLength() {
         BlueLightMatrixFactory.applyColorMatrixValues(FloatArray(16), 128, 128, 128)
+    }
+
+    @Test
+    fun kelvin6500MapsToExactIdentityAndClampsBounds() {
+        assertEquals(2700, BlueLightMatrixFactory.clampKelvin(1200))
+        assertEquals(2700, BlueLightMatrixFactory.clampKelvin(2700))
+        assertEquals(6500, BlueLightMatrixFactory.clampKelvin(6500))
+        assertEquals(6500, BlueLightMatrixFactory.clampKelvin(9800))
+
+        assertEquals(Triple(1f, 1f, 1f), BlueLightMatrixFactory.kelvinToRgbScales(6500))
+        assertEquals(Triple(1f, 1f, 1f), BlueLightMatrixFactory.kelvinToRgbScales(9000))
+        assertNull(BlueLightMatrixFactory.createKelvinMatrixValues(6500))
+        assertNull(BlueLightMatrixFactory.createKelvinMatrixValues(8000))
+
+        assertNull(BlueLightMatrixFactory.createMatrixValues(ReaderTheme.ORIGINAL, 6500))
+        assertNull(BlueLightMatrixFactory.createColorMatrix(ReaderTheme.ORIGINAL, 6500))
+        assertNull(BlueLightMatrixFactory.createColorFilter(ReaderTheme.ORIGINAL, 6500))
+
+        for (theme in ReaderTheme.entries) {
+            val oneArg = BlueLightMatrixFactory.createMatrixValues(theme)
+            val twoArg = BlueLightMatrixFactory.createMatrixValues(theme, 6500)
+            if (oneArg == null) {
+                assertNull(twoArg)
+            } else {
+                assertNotNull(twoArg)
+                assertTrue(oneArg.contentEquals(twoArg!!))
+            }
+            assertEquals(
+                BlueLightMatrixFactory.canvasBackgroundColor(theme),
+                BlueLightMatrixFactory.canvasBackgroundColor(theme, 6500)
+            )
+        }
+    }
+
+    @Test
+    fun kelvinScalesDecreaseGreenAndBlueMonotonicallyWhilePreservingRedAndContrast() {
+        var prevG = 0f
+        var prevB = 0f
+        for (kelvin in 2700..6500 step 100) {
+            val (r, g, b) = BlueLightMatrixFactory.kelvinToRgbScales(kelvin)
+            assertEquals("Red scale must remain 1.0 at ${kelvin}K", 1f, r, 0.0001f)
+            assertTrue("Green scale must increase monotonically at ${kelvin}K", g > prevG)
+            assertTrue("Blue scale must increase monotonically at ${kelvin}K", b > prevB)
+            assertTrue("Blue must attenuate at least as strongly as green at ${kelvin}K", b <= g + 0.0001f)
+            prevG = g
+            prevB = b
+        }
+
+        // At 2700K, blue is strongly attenuated while full-color Manhwa channels stay distinct
+        val (r2700, g2700, b2700) = BlueLightMatrixFactory.kelvinToRgbScales(2700)
+        assertEquals(1f, r2700, 0.0001f)
+        assertTrue(g2700 in 0.60f..0.72f)
+        assertTrue(b2700 in 0.30f..0.42f)
+
+        val warmBlue = BlueLightMatrixFactory.transformRgb(ReaderTheme.ORIGINAL, 2700, 64, 128, 220)
+        val warmRed = BlueLightMatrixFactory.transformRgb(ReaderTheme.ORIGINAL, 2700, 220, 64, 64)
+        assertTrue(warmRed.first > warmRed.second && warmRed.second > warmRed.third)
+        assertTrue(warmBlue.third < 100)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun multiplyColorMatricesRejectsInvalidOuterSize() {
+        BlueLightMatrixFactory.multiplyColorMatrices(FloatArray(16), FloatArray(20))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun multiplyColorMatricesRejectsInvalidInnerSize() {
+        BlueLightMatrixFactory.multiplyColorMatrices(FloatArray(20), FloatArray(19))
+    }
+
+    @Test
+    fun kelvinMatrixComposesAccuratelyAcrossAllPresetsIncludingOledCharcoal() {
+        val sampleInputs = listOf(
+            Triple(0, 0, 0),
+            Triple(255, 255, 255),
+            Triple(128, 128, 128),
+            Triple(64, 128, 192),
+            Triple(220, 90, 45)
+        )
+        val testKelvins = listOf(2700, 3800, 5000)
+
+        for (kelvin in testKelvins) {
+            val kelvinMatrix = BlueLightMatrixFactory.createKelvinMatrixValues(kelvin)!!
+            for (theme in ReaderTheme.entries) {
+                val composed = BlueLightMatrixFactory.createMatrixValues(theme, kelvin)!!
+                assertNotNull(BlueLightMatrixFactory.createColorMatrix(theme, kelvin))
+                assertNotNull(BlueLightMatrixFactory.createColorFilter(theme, kelvin))
+
+                for ((r, g, b) in sampleInputs) {
+                    val themeOut = BlueLightMatrixFactory.transformRgb(theme, r, g, b)
+                    val sequentialOut = BlueLightMatrixFactory.applyColorMatrixValues(
+                        kelvinMatrix,
+                        themeOut.first,
+                        themeOut.second,
+                        themeOut.third
+                    )
+                    val composedOut = BlueLightMatrixFactory.transformRgb(theme, kelvin, r, g, b)
+
+                    assertTrue(
+                        "Mismatch for $theme at ${kelvin}K on ($r,$g,$b): $composedOut vs $sequentialOut",
+                        abs(composedOut.first - sequentialOut.first) <= 1 &&
+                            abs(composedOut.second - sequentialOut.second) <= 1 &&
+                            abs(composedOut.third - sequentialOut.third) <= 1
+                    )
+                    assertEquals(
+                        composedOut,
+                        BlueLightMatrixFactory.applyColorMatrixValues(composed, r, g, b)
+                    )
+                }
+            }
+        }
+
+        // OLED Charcoal at 2700K preserves dark inverted background while warming both bg & ink
+        val oledBg = BlueLightMatrixFactory.transformRgb(ReaderTheme.OLED_CHARCOAL, 2700, 255, 255, 255)
+        val oledInk = BlueLightMatrixFactory.transformRgb(ReaderTheme.OLED_CHARCOAL, 2700, 0, 0, 0)
+        assertTrue(oledBg.first <= 25 && oledBg.third < oledBg.first)
+        assertTrue(oledInk.first >= 200 && oledInk.first > oledInk.second && oledInk.second > oledInk.third)
+    }
+
+    @Test
+    fun canvasBackgroundColorMatchesFilteredPageWhiteAcrossThemesAndKelvins() {
+        val kelvins = listOf(2700, 3800, 5000, 6500)
+        for (theme in ReaderTheme.entries) {
+            for (kelvin in kelvins) {
+                val bg = BlueLightMatrixFactory.canvasBackgroundColor(theme, kelvin)
+                val whiteMapped = BlueLightMatrixFactory.transformRgb(theme, kelvin, 255, 255, 255)
+
+                val bgR = (bg.red * 255f).roundToInt()
+                val bgG = (bg.green * 255f).roundToInt()
+                val bgB = (bg.blue * 255f).roundToInt()
+
+                assertTrue(abs(bgR - whiteMapped.first) <= 1)
+                assertTrue(abs(bgG - whiteMapped.second) <= 1)
+                assertTrue(abs(bgB - whiteMapped.third) <= 1)
+                assertEquals(1f, bg.alpha, 0.0001f)
+            }
+        }
     }
 
     private fun channelSpread(rgb: Triple<Int, Int, Int>): Int {

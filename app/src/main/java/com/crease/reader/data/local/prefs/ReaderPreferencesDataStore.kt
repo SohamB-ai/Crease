@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.crease.reader.domain.model.OrientationLock
+import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderPreferences
 import com.crease.reader.domain.model.ReaderTheme
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +33,7 @@ class ReaderPreferencesDataStore @Inject constructor(
         val SUNSET_START_HOUR = intPreferencesKey("sunset_start_hour")
         val SUNRISE_END_HOUR = intPreferencesKey("sunrise_end_hour")
         val PAPER_GRAIN_OPACITY = floatPreferencesKey("paper_grain_opacity")
+        val PAGE_TURN_STYLE = stringPreferencesKey("page_turn_style")
         val PAGE_TURN_SOUND_ENABLED = booleanPreferencesKey("page_turn_sound_enabled")
         val PAGE_TURN_SOUND_VOLUME = floatPreferencesKey("page_turn_sound_volume")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
@@ -38,6 +41,7 @@ class ReaderPreferencesDataStore @Inject constructor(
         val ONE_HANDED_RIGHT_TAP_NEXT = booleanPreferencesKey("one_handed_right_tap_next")
         val SHOW_BOTTOM_PROGRESS_LINE = booleanPreferencesKey("show_bottom_progress_line")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val ORIENTATION_LOCK = stringPreferencesKey("orientation_lock")
         val AUTO_DND_SANCTUARY = booleanPreferencesKey("auto_dnd_sanctuary")
     }
 
@@ -62,8 +66,12 @@ class ReaderPreferencesDataStore @Inject constructor(
                     .coerceIn(0, 23),
                 sunriseEndHour = (prefs[Keys.SUNRISE_END_HOUR] ?: defaults.sunriseEndHour)
                     .coerceIn(0, 23),
-                paperGrainOpacity = (prefs[Keys.PAPER_GRAIN_OPACITY] ?: defaults.paperGrainOpacity)
-                    .coerceIn(0f, 0.08f),
+                paperGrainOpacity = clampPaperGrainOpacity(
+                    prefs[Keys.PAPER_GRAIN_OPACITY] ?: defaults.paperGrainOpacity
+                ),
+                pageTurnStyle = prefs[Keys.PAGE_TURN_STYLE]
+                    ?.let { raw -> PageTurnStyle.entries.firstOrNull { it.name == raw } }
+                    ?: defaults.pageTurnStyle,
                 pageTurnSoundEnabled = prefs[Keys.PAGE_TURN_SOUND_ENABLED] ?: defaults.pageTurnSoundEnabled,
                 pageTurnSoundVolume = (prefs[Keys.PAGE_TURN_SOUND_VOLUME] ?: defaults.pageTurnSoundVolume)
                     .coerceIn(0f, 1f),
@@ -72,29 +80,45 @@ class ReaderPreferencesDataStore @Inject constructor(
                 oneHandedRightTapNext = prefs[Keys.ONE_HANDED_RIGHT_TAP_NEXT] ?: defaults.oneHandedRightTapNext,
                 showBottomProgressLine = prefs[Keys.SHOW_BOTTOM_PROGRESS_LINE] ?: defaults.showBottomProgressLine,
                 keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: defaults.keepScreenOn,
+                orientationLock = prefs[Keys.ORIENTATION_LOCK]
+                    ?.let { raw -> OrientationLock.entries.firstOrNull { it.name == raw } }
+                    ?: defaults.orientationLock,
                 autoDndSanctuary = prefs[Keys.AUTO_DND_SANCTUARY] ?: defaults.autoDndSanctuary
             )
         }
 
     suspend fun updatePreferences(transform: (ReaderPreferences) -> ReaderPreferences) {
         dataStore.edit { mutablePrefs ->
+            val defaults = ReaderPreferences()
             val current = ReaderPreferences(
                 globalTheme = mutablePrefs[Keys.GLOBAL_THEME]
                     ?.let { raw -> ReaderTheme.entries.firstOrNull { it.name == raw } }
-                    ?: ReaderTheme.WARM_CREAM,
-                kelvinTemperature = mutablePrefs[Keys.KELVIN_TEMPERATURE] ?: 5000,
-                autoSunsetWarmth = mutablePrefs[Keys.AUTO_SUNSET_WARMTH] ?: false,
-                sunsetStartHour = mutablePrefs[Keys.SUNSET_START_HOUR] ?: 20,
-                sunriseEndHour = mutablePrefs[Keys.SUNRISE_END_HOUR] ?: 6,
-                paperGrainOpacity = mutablePrefs[Keys.PAPER_GRAIN_OPACITY] ?: 0.04f,
-                pageTurnSoundEnabled = mutablePrefs[Keys.PAGE_TURN_SOUND_ENABLED] ?: true,
-                pageTurnSoundVolume = mutablePrefs[Keys.PAGE_TURN_SOUND_VOLUME] ?: 0.65f,
-                hapticsEnabled = mutablePrefs[Keys.HAPTICS_ENABLED] ?: true,
-                volumeKeyNavigation = mutablePrefs[Keys.VOLUME_KEY_NAVIGATION] ?: true,
-                oneHandedRightTapNext = mutablePrefs[Keys.ONE_HANDED_RIGHT_TAP_NEXT] ?: false,
-                showBottomProgressLine = mutablePrefs[Keys.SHOW_BOTTOM_PROGRESS_LINE] ?: true,
-                keepScreenOn = mutablePrefs[Keys.KEEP_SCREEN_ON] ?: true,
-                autoDndSanctuary = mutablePrefs[Keys.AUTO_DND_SANCTUARY] ?: false
+                    ?: defaults.globalTheme,
+                kelvinTemperature = (mutablePrefs[Keys.KELVIN_TEMPERATURE] ?: defaults.kelvinTemperature)
+                    .coerceIn(2700, 6500),
+                autoSunsetWarmth = mutablePrefs[Keys.AUTO_SUNSET_WARMTH] ?: defaults.autoSunsetWarmth,
+                sunsetStartHour = (mutablePrefs[Keys.SUNSET_START_HOUR] ?: defaults.sunsetStartHour)
+                    .coerceIn(0, 23),
+                sunriseEndHour = (mutablePrefs[Keys.SUNRISE_END_HOUR] ?: defaults.sunriseEndHour)
+                    .coerceIn(0, 23),
+                paperGrainOpacity = clampPaperGrainOpacity(
+                    mutablePrefs[Keys.PAPER_GRAIN_OPACITY] ?: defaults.paperGrainOpacity
+                ),
+                pageTurnStyle = mutablePrefs[Keys.PAGE_TURN_STYLE]
+                    ?.let { raw -> PageTurnStyle.entries.firstOrNull { it.name == raw } }
+                    ?: defaults.pageTurnStyle,
+                pageTurnSoundEnabled = mutablePrefs[Keys.PAGE_TURN_SOUND_ENABLED] ?: defaults.pageTurnSoundEnabled,
+                pageTurnSoundVolume = (mutablePrefs[Keys.PAGE_TURN_SOUND_VOLUME] ?: defaults.pageTurnSoundVolume)
+                    .coerceIn(0f, 1f),
+                hapticsEnabled = mutablePrefs[Keys.HAPTICS_ENABLED] ?: defaults.hapticsEnabled,
+                volumeKeyNavigation = mutablePrefs[Keys.VOLUME_KEY_NAVIGATION] ?: defaults.volumeKeyNavigation,
+                oneHandedRightTapNext = mutablePrefs[Keys.ONE_HANDED_RIGHT_TAP_NEXT] ?: defaults.oneHandedRightTapNext,
+                showBottomProgressLine = mutablePrefs[Keys.SHOW_BOTTOM_PROGRESS_LINE] ?: defaults.showBottomProgressLine,
+                keepScreenOn = mutablePrefs[Keys.KEEP_SCREEN_ON] ?: defaults.keepScreenOn,
+                orientationLock = mutablePrefs[Keys.ORIENTATION_LOCK]
+                    ?.let { raw -> OrientationLock.entries.firstOrNull { it.name == raw } }
+                    ?: defaults.orientationLock,
+                autoDndSanctuary = mutablePrefs[Keys.AUTO_DND_SANCTUARY] ?: defaults.autoDndSanctuary
             )
             val updated = transform(current)
             mutablePrefs[Keys.GLOBAL_THEME] = updated.globalTheme.name
@@ -102,7 +126,8 @@ class ReaderPreferencesDataStore @Inject constructor(
             mutablePrefs[Keys.AUTO_SUNSET_WARMTH] = updated.autoSunsetWarmth
             mutablePrefs[Keys.SUNSET_START_HOUR] = updated.sunsetStartHour.coerceIn(0, 23)
             mutablePrefs[Keys.SUNRISE_END_HOUR] = updated.sunriseEndHour.coerceIn(0, 23)
-            mutablePrefs[Keys.PAPER_GRAIN_OPACITY] = updated.paperGrainOpacity.coerceIn(0f, 0.08f)
+            mutablePrefs[Keys.PAPER_GRAIN_OPACITY] = clampPaperGrainOpacity(updated.paperGrainOpacity)
+            mutablePrefs[Keys.PAGE_TURN_STYLE] = updated.pageTurnStyle.name
             mutablePrefs[Keys.PAGE_TURN_SOUND_ENABLED] = updated.pageTurnSoundEnabled
             mutablePrefs[Keys.PAGE_TURN_SOUND_VOLUME] = updated.pageTurnSoundVolume.coerceIn(0f, 1f)
             mutablePrefs[Keys.HAPTICS_ENABLED] = updated.hapticsEnabled
@@ -110,6 +135,7 @@ class ReaderPreferencesDataStore @Inject constructor(
             mutablePrefs[Keys.ONE_HANDED_RIGHT_TAP_NEXT] = updated.oneHandedRightTapNext
             mutablePrefs[Keys.SHOW_BOTTOM_PROGRESS_LINE] = updated.showBottomProgressLine
             mutablePrefs[Keys.KEEP_SCREEN_ON] = updated.keepScreenOn
+            mutablePrefs[Keys.ORIENTATION_LOCK] = updated.orientationLock.name
             mutablePrefs[Keys.AUTO_DND_SANCTUARY] = updated.autoDndSanctuary
         }
     }
@@ -120,6 +146,18 @@ class ReaderPreferencesDataStore @Inject constructor(
 
     suspend fun setKelvinTemperature(kelvin: Int) {
         dataStore.edit { it[Keys.KELVIN_TEMPERATURE] = kelvin.coerceIn(2700, 6500) }
+    }
+
+    suspend fun setAutoSunsetWarmth(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_SUNSET_WARMTH] = enabled }
+    }
+
+    suspend fun setSunsetStartHour(hour: Int) {
+        dataStore.edit { it[Keys.SUNSET_START_HOUR] = hour.coerceIn(0, 23) }
+    }
+
+    suspend fun setSunriseEndHour(hour: Int) {
+        dataStore.edit { it[Keys.SUNRISE_END_HOUR] = hour.coerceIn(0, 23) }
     }
 
     suspend fun setPageTurnSoundEnabled(enabled: Boolean) {
@@ -145,4 +183,19 @@ class ReaderPreferencesDataStore @Inject constructor(
     suspend fun setKeepScreenOn(enabled: Boolean) {
         dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
     }
+
+    suspend fun setOrientationLock(lock: OrientationLock) {
+        dataStore.edit { it[Keys.ORIENTATION_LOCK] = lock.name }
+    }
+
+    suspend fun setPageTurnStyle(style: PageTurnStyle) {
+        dataStore.edit { it[Keys.PAGE_TURN_STYLE] = style.name }
+    }
+
+    suspend fun setPaperGrainOpacity(opacity: Float) {
+        dataStore.edit { it[Keys.PAPER_GRAIN_OPACITY] = clampPaperGrainOpacity(opacity) }
+    }
+
+    private fun clampPaperGrainOpacity(opacity: Float): Float =
+        if (opacity.isNaN()) 0f else opacity.coerceIn(0f, 0.08f)
 }

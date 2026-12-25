@@ -158,3 +158,62 @@ class ProgressPersistenceTracker(
         return true
     }
 }
+
+/**
+ * Recorded session payload emitted when an active reading window pauses or closes.
+ */
+data class CompletedReadingSession(
+    val bookId: String,
+    val startPage: Int,
+    val endPage: Int,
+    val durationSeconds: Int,
+    val startedAt: Long
+)
+
+/**
+ * Lifecycle-safe active reading session timer; records sessions only when duration >= [minDurationSeconds].
+ */
+class ReadingSessionTracker(
+    private val minDurationSeconds: Int = 10,
+    private val elapsedMsProvider: () -> Long = { System.currentTimeMillis() },
+    private val wallTimeMsProvider: () -> Long = { System.currentTimeMillis() }
+) {
+    private var activeBookId: String? = null
+    private var startElapsedMs: Long? = null
+    private var startWallMs: Long? = null
+    private var startPage: Int = 0
+
+    val isActive: Boolean
+        get() = startElapsedMs != null
+
+    fun startOrResume(bookId: String, currentPage: Int) {
+        if (startElapsedMs != null && activeBookId == bookId) return
+        activeBookId = bookId
+        startElapsedMs = elapsedMsProvider()
+        startWallMs = wallTimeMsProvider()
+        startPage = currentPage.coerceAtLeast(0)
+    }
+
+    fun pauseAndCollect(currentPage: Int): CompletedReadingSession? {
+        val bookId = activeBookId ?: return null
+        val elapsedStart = startElapsedMs ?: return null
+        val wallStart = startWallMs ?: return null
+
+        startElapsedMs = null
+        startWallMs = null
+
+        val durationSeconds = ((elapsedMsProvider() - elapsedStart) / 1000L).toInt()
+        if (durationSeconds < minDurationSeconds) {
+            return null
+        }
+
+        return CompletedReadingSession(
+            bookId = bookId,
+            startPage = startPage,
+            endPage = currentPage.coerceAtLeast(0),
+            durationSeconds = durationSeconds,
+            startedAt = wallStart
+        )
+    }
+}
+

@@ -40,7 +40,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
+import com.crease.reader.engine.tactile.PaperFoleyPlayer
+import com.crease.reader.engine.visual.craft.PaperGrainOverlay
+import com.crease.reader.engine.visual.craft.SpineShadowOverlay
 import com.crease.reader.ui.reader.ReaderInputLogic
 import com.crease.reader.ui.reader.ReaderTapAction
 import com.crease.reader.ui.reader.VolumeKeyAction
@@ -67,9 +71,11 @@ fun PagedBookCanvas(
     volumeKeyEvents: SharedFlow<VolumeKeyAction>,
     jumpToPageEvents: SharedFlow<Int>,
     onRenderPage: suspend (pageIndex: Int, targetWidthPx: Int) -> Bitmap,
-    onPageSettled: (pageIndex: Int, viewportWidthPx: Int, triggerTactile: Boolean) -> Unit,
+    onPageSettled: (pageIndex: Int, viewportWidthPx: Int, triggerTactile: Boolean, normalizedVelocity: Float) -> Unit,
     onToggleHud: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeTheme: ReaderTheme = ReaderTheme.WARM_CREAM,
+    paperGrainOpacity: Float = 0.04f
 ) {
     val isRtl = readingMode == ReadingMode.MANGA
     val pagerState = rememberPagerState(
@@ -115,7 +121,12 @@ fun PagedBookCanvas(
                 }
                 val triggerTactile = hasSettledOnce && !isJump
                 hasSettledOnce = true
-                latestOnPageSettled(settled, width.coerceIn(480, 2160), triggerTactile)
+                latestOnPageSettled(
+                    settled,
+                    width.coerceIn(480, 2160),
+                    triggerTactile,
+                    PaperFoleyPlayer.DEFAULT_VELOCITY
+                )
             }
     }
 
@@ -277,6 +288,19 @@ fun PagedBookCanvas(
                 }
             }
         }
+
+        SpineShadowOverlay(
+            readingMode = readingMode,
+            activeTheme = activeTheme,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        PaperGrainOverlay(
+            opacity = paperGrainOpacity,
+            activeTheme = activeTheme,
+            readingMode = readingMode,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 

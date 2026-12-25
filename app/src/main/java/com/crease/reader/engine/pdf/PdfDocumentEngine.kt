@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.crease.reader.domain.engine.DocumentEngine
 import com.crease.reader.domain.engine.PageRenderRequest
+import com.crease.reader.domain.engine.PdfAccessException
+import com.crease.reader.domain.engine.PdfOpenErrorKind
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -58,21 +61,81 @@ class PdfDocumentEngine @Inject constructor(
             rendererMutex.withLock {
                 closeLocked()
 
-                val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
-                    ?: throw IOException("Unable to open PDF file descriptor for $uri")
+                val descriptor = try {
+                    context.contentResolver.openFileDescriptor(uri, "r")
+                        ?: throw PdfAccessException(
+                            PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
+                            "Unable to open PDF file descriptor for $uri"
+                        )
+                } catch (e: PdfAccessException) {
+                    throw e
+                } catch (e: SecurityException) {
+                    throw PdfAccessException(
+                        PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
+                        "Missing persisted read permission for $uri",
+                        e
+                    )
+                } catch (e: FileNotFoundException) {
+                    throw PdfAccessException(
+                        PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
+                        "PDF file not found at $uri",
+                        e
+                    )
+                } catch (e: IllegalArgumentException) {
+                    throw PdfAccessException(
+                        PdfOpenErrorKind.BROKEN_OR_MISSING_URI,
+                        "Invalid PDF URI $uri",
+                        e
+                    )
+                }
 
-                val renderer = try {
-                    PdfRenderer(descriptor)
+                var renderer: PdfRenderer? = null
+                try {
+                    renderer = PdfRenderer(descriptor)
+                    if (renderer.pageCount <= 0) {
+                        throw PdfAccessException(
+                            PdfOpenErrorKind.CORRUPT_OR_EMPTY,
+                            "This PDF has no readable pages."
+                        )
+                    }
+                    fileDescriptor = descriptor
+                    pdfRenderer = renderer
+                    activeBookId = computeBookCacheId(uri)
+                    cachedPageCount = renderer.pageCount
+                    aspectRatioCache.clear()
+                } catch (e: PdfAccessException) {
+                    runCatching { renderer?.close() }
+                    runCatching { descriptor.close() }
+                    throw e
+                } catch (e: SecurityException) {
+                    runCatching { renderer?.close() }
+                    runCatching { descriptor.close() }
+                    throw PdfAccessException(
+                        PdfOpenErrorKind.PASSWORD_PROTECTED,
+                        "Password-protected PDFs aren't supported in v1 yet.",
+                        e
+                    )
+                } catch (e: IOException) {
+                    runCatching { renderer?.close() }
+                    runCatching { descriptor.close() }
+                    throw PdfAccessException(
+                        PdfOpenErrorKind.CORRUPT_OR_EMPTY,
+                        "Couldn't open this PDF — the file may be damaged.",
+                        e
+                    )
+                } catch (e: IllegalArgumentException) {
+                    runCatching { renderer?.close() }
+                    runCatching { descriptor.close() }
+                    throw PdfAccessException(
+                        PdfOpenErrorKind.CORRUPT_OR_EMPTY,
+                        "Couldn't open this PDF — invalid document structure.",
+                        e
+                    )
                 } catch (t: Throwable) {
+                    runCatching { renderer?.close() }
                     runCatching { descriptor.close() }
                     throw t
                 }
-
-                fileDescriptor = descriptor
-                pdfRenderer = renderer
-                activeBookId = computeBookCacheId(uri)
-                cachedPageCount = renderer.pageCount
-                aspectRatioCache.clear()
             }
         }
     }
@@ -123,7 +186,9 @@ class PdfDocumentEngine @Inject constructor(
         )
 
         val bitmap = bitmapCache.get(cacheKey) ?: renderPageInternal(bookId, cacheKey, normalizedRequest)
-        schedulePrefetch(bookId, normalizedRequest)
+        if (normalizedRequest.prefetchNeighbors) {
+            schedulePrefetch(bookId, normalizedRequest)
+        }
         return bitmap
     }
 
@@ -269,13 +334,16 @@ class PdfDocumentEngine @Inject constructor(
     }
 
     private fun closeLocked() {
-        runCatching { pdfRenderer?.close() }
-        runCatching { fileDescriptor?.close() }
-        pdfRenderer = null
-        fileDescriptor = null
-        activeBookId = null
-        cachedPageCount = 0
-        aspectRatioCache.clear()
+        try {
+            runCatching { pdfRenderer?.close() }
+        } finally {
+            runCatching { fileDescriptor?.close() }
+            pdfRenderer = null
+            fileDescriptor = null
+            activeBookId = null
+            cachedPageCount = 0
+            aspectRatioCache.clear()
+        }
     }
 
     companion object {

@@ -12,8 +12,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,11 +33,20 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.ScreenLockLandscape
+import androidx.compose.material.icons.outlined.ScreenLockPortrait
+import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.ViewCarousel
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,7 +65,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,6 +78,8 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,8 +87,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crease.reader.domain.model.OrientationLock
+import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
+import com.crease.reader.engine.visual.BlueLightMatrixFactory
 import com.crease.reader.ui.theme.CreaseColorTokens
 import com.crease.reader.ui.theme.CreaseTheme
 import com.crease.reader.ui.theme.FormatColorPair
@@ -200,9 +217,10 @@ fun ReaderTopHudBar(
 
 /**
  * Playful tactile bottom control sheet for the minimal Reader HUD (`03_reader_hud`).
- * Includes live page scrubber with floating Tangerine bubble, 5 Eye Comfort swatches,
- * and 2x2 quick-toggle pill chips.
+ * Includes live page scrubber with floating Tangerine bubble, Eye Comfort swatches,
+ * continuous Kelvin warmth slider, per-book override toggle, and quick-toggle pill chips.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReaderBottomControlSheet(
     currentPage: Int,
@@ -218,7 +236,18 @@ fun ReaderBottomControlSheet(
     onToggleSound: () -> Unit,
     onToggleHaptics: () -> Unit,
     onCycleMode: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    estimatedTimeLeft: String? = null,
+    orientationLock: OrientationLock = OrientationLock.SYSTEM,
+    pageTurnStyle: PageTurnStyle = PageTurnStyle.CURL,
+    onCycleOrientationLock: () -> Unit = {},
+    onTogglePageTurnStyle: () -> Unit = {},
+    activeKelvin: Int = BlueLightMatrixFactory.NEUTRAL_KELVIN,
+    isUsingBookOverride: Boolean = false,
+    isSunsetScheduleActive: Boolean = false,
+    onSetKelvinTemperature: (Int) -> Unit = {},
+    onToggleBookOverride: () -> Unit = {},
+    onResetBookAppearanceOverride: () -> Unit = {}
 ) {
     val swallowInteraction = remember { MutableInteractionSource() }
     val maxPageIndex = (pageCount - 1).coerceAtLeast(0)
@@ -274,15 +303,16 @@ fun ReaderBottomControlSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Top section: Page label + chunky scrubber with floating Tangerine bubble
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val etaSuffix = estimatedTimeLeft?.let { " • $it" }.orEmpty()
                     val pageSummary = if (pageCount <= 0) {
                         "Page 0 of 0 • 0%"
                     } else {
-                        "Page ${displayPage + 1} of $pageCount • $percent%"
+                        "Page ${displayPage + 1} of $pageCount • $percent%$etaSuffix"
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -323,15 +353,165 @@ fun ReaderBottomControlSheet(
                     )
                 }
 
-                // Middle section: 5 Eye Comfort tactile swatches
+                // Middle section: Eye Comfort header + 5 swatches + Blue-Light Warmth Slider
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Eye Comfort",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
+                    val clampedKelvin = activeKelvin.coerceIn(
+                        BlueLightMatrixFactory.MIN_KELVIN,
+                        BlueLightMatrixFactory.MAX_KELVIN
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FlowRow(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Eye Comfort",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            Surface(
+                                shape = CircleShape,
+                                color = CreaseTheme.colors.warmHighlight,
+                                border = BorderStroke(1.dp, CreaseTheme.colors.tactileInk)
+                            ) {
+                                Text(
+                                    text = "${clampedKelvin}K",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    maxLines = 1
+                                )
+                            }
+
+                            if (isSunsetScheduleActive) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = CreaseTheme.colors.bookFormat.container,
+                                    border = BorderStroke(1.dp, CreaseTheme.colors.tactileInk)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.WbTwilight,
+                                            contentDescription = null,
+                                            tint = CreaseTheme.colors.bookFormat.onContainer,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Text(
+                                            text = "Sunset",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = CreaseTheme.colors.bookFormat.onContainer,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isUsingBookOverride) {
+                                    CreaseTheme.colors.periwinkleFormat.container
+                                } else {
+                                    CreaseTheme.colors.paperElevated
+                                },
+                                border = BorderStroke(
+                                    width = if (isUsingBookOverride) 1.5.dp else 1.dp,
+                                    color = if (isUsingBookOverride) {
+                                        CreaseTheme.colors.tactileInk
+                                    } else {
+                                        CreaseTheme.colors.subtleBorder
+                                    }
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onToggleBookOverride)
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (isUsingBookOverride) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = CreaseTheme.colors.periwinkleFormat.onContainer,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "This Book Only",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontWeight = if (isUsingBookOverride) {
+                                                FontWeight.Bold
+                                            } else {
+                                                FontWeight.SemiBold
+                                            },
+                                            fontSize = 10.5.sp
+                                        ),
+                                        color = if (isUsingBookOverride) {
+                                            CreaseTheme.colors.periwinkleFormat.onContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            if (isUsingBookOverride) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = CreaseTheme.colors.paperElevated,
+                                    border = BorderStroke(1.dp, CreaseTheme.colors.tactileInk),
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onResetBookAppearanceOverride),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.RestartAlt,
+                                            contentDescription = "Reset to global appearance",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -346,6 +526,11 @@ fun ReaderBottomControlSheet(
                             )
                         }
                     }
+
+                    KelvinWarmthSlider(
+                        activeKelvin = clampedKelvin,
+                        onKelvinChange = onSetKelvinTemperature
+                    )
                 }
 
                 // Bottom 2x2 quick-toggle pill chips
@@ -395,6 +580,39 @@ fun ReaderBottomControlSheet(
                             colors = CreaseTheme.colors.mangaFormat,
                             onClick = onCycleMode,
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (activeMode != ReadingMode.MANHWA) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            QuickTogglePillChip(
+                                label = orientationChipLabel(orientationLock),
+                                icon = orientationChipIcon(orientationLock),
+                                active = orientationLock != OrientationLock.SYSTEM,
+                                colors = CreaseTheme.colors.bookFormat,
+                                onClick = onCycleOrientationLock,
+                                modifier = Modifier.weight(1f)
+                            )
+                            QuickTogglePillChip(
+                                label = pageTurnChipLabel(pageTurnStyle),
+                                icon = pageTurnChipIcon(pageTurnStyle),
+                                active = pageTurnStyle == PageTurnStyle.CURL,
+                                colors = CreaseTheme.colors.periwinkleFormat,
+                                onClick = onTogglePageTurnStyle,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        QuickTogglePillChip(
+                            label = orientationChipLabel(orientationLock),
+                            icon = orientationChipIcon(orientationLock),
+                            active = orientationLock != OrientationLock.SYSTEM,
+                            colors = CreaseTheme.colors.bookFormat,
+                            onClick = onCycleOrientationLock,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -613,6 +831,152 @@ private fun TactilePageScrubber(
     }
 }
 
+@Composable
+private fun KelvinWarmthSlider(
+    activeKelvin: Int,
+    onKelvinChange: (Int) -> Unit
+) {
+    val minKelvin = BlueLightMatrixFactory.MIN_KELVIN
+    val maxKelvin = BlueLightMatrixFactory.MAX_KELVIN
+    val kelvinSpan = (maxKelvin - minKelvin).coerceAtLeast(1)
+    val clampedKelvin = activeKelvin.coerceIn(minKelvin, maxKelvin)
+    // Left = 6500K (0f), Center = ~4600K (0.5f), Right = 2700K (1f)
+    val fraction = ((maxKelvin - clampedKelvin).toFloat() / kelvinSpan.toFloat()).coerceIn(0f, 1f)
+
+    val coolBlue = Color(0xFF91CEEE)
+    val warmCream = Color(0xFFFFF2D4)
+    val sunsetAmber = Color(0xFFFF8A3D)
+    val trackBrush = remember(coolBlue, warmCream, sunsetAmber) {
+        Brush.horizontalGradient(listOf(coolBlue, warmCream, sunsetAmber))
+    }
+    val thumbDotColor = remember(fraction) {
+        if (fraction <= 0.5f) {
+            lerp(coolBlue, warmCream, (fraction * 2f).coerceIn(0f, 1f))
+        } else {
+            lerp(warmCream, sunsetAmber, ((fraction - 0.5f) * 2f).coerceIn(0f, 1f))
+        }
+    }
+
+    val density = LocalDensity.current
+    val thumbDiameter = 22.dp
+    val thumbRadiusPx = with(density) { (thumbDiameter / 2).toPx() }
+
+    fun fractionToKelvin(t: Float): Int =
+        (maxKelvin - (t.coerceIn(0f, 1f) * kelvinSpan)).roundToInt().coerceIn(minKelvin, maxKelvin)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.WbSunny,
+            contentDescription = "Cool daylight 6500K",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .height(30.dp)
+                .semantics {
+                    stateDescription = "${clampedKelvin}K"
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = clampedKelvin.toFloat(),
+                        range = minKelvin.toFloat()..maxKelvin.toFloat()
+                    )
+                    setProgress { targetValue ->
+                        onKelvinChange(targetValue.roundToInt().coerceIn(minKelvin, maxKelvin))
+                        true
+                    }
+                }
+        ) {
+            val totalWidthPx = constraints.maxWidth.toFloat()
+            val usableWidthPx = (totalWidthPx - thumbRadiusPx * 2f).coerceAtLeast(1f)
+            val thumbCenterX = thumbRadiusPx + fraction * usableWidthPx
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(minKelvin, maxKelvin) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val downFraction = ((down.position.x - thumbRadiusPx) / usableWidthPx)
+                                .coerceIn(0f, 1f)
+                            onKelvinChange(fractionToKelvin(downFraction))
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                if (change.positionChange() != Offset.Zero) {
+                                    change.consume()
+                                    val moveFraction =
+                                        ((change.position.x - thumbRadiusPx) / usableWidthPx)
+                                            .coerceIn(0f, 1f)
+                                    onKelvinChange(fractionToKelvin(moveFraction))
+                                }
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(12.dp)
+                        .clip(CircleShape)
+                        .background(trackBrush)
+                        .border(1.5.dp, CreaseTheme.colors.tactileInk, CircleShape)
+                )
+
+                TactileSurface(
+                    containerColor = CreaseTheme.colors.paperElevated,
+                    shape = CircleShape,
+                    cornerRadius = 11.dp,
+                    shadowOffset = 2.dp,
+                    borderWidth = 1.5.dp,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = (thumbCenterX - thumbRadiusPx).roundToInt(),
+                                y = 0
+                            )
+                        }
+                        .size(thumbDiameter)
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(thumbDotColor)
+                                .border(1.dp, CreaseTheme.colors.tactileInk, CircleShape)
+                        )
+                    }
+                }
+            }
+        }
+
+        Icon(
+            imageVector = Icons.Outlined.LocalFireDepartment,
+            contentDescription = "Warm amber 2700K",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
 private data class EyeComfortSwatch(
     val theme: ReaderTheme,
     val label: String,
@@ -788,6 +1152,28 @@ private fun modeChipIcon(mode: ReadingMode): ImageVector = when (mode) {
     ReadingMode.BOOK -> Icons.AutoMirrored.Outlined.MenuBook
     ReadingMode.MANGA -> Icons.Outlined.AutoStories
     ReadingMode.MANHWA -> Icons.Outlined.SwapVert
+}
+
+private fun orientationChipLabel(lock: OrientationLock): String = when (lock) {
+    OrientationLock.SYSTEM -> "Auto Rotate"
+    OrientationLock.PORTRAIT -> "Portrait Lock"
+    OrientationLock.LANDSCAPE -> "Landscape"
+}
+
+private fun orientationChipIcon(lock: OrientationLock): ImageVector = when (lock) {
+    OrientationLock.SYSTEM -> Icons.Outlined.ScreenRotation
+    OrientationLock.PORTRAIT -> Icons.Outlined.ScreenLockPortrait
+    OrientationLock.LANDSCAPE -> Icons.Outlined.ScreenLockLandscape
+}
+
+private fun pageTurnChipLabel(style: PageTurnStyle): String = when (style) {
+    PageTurnStyle.CURL -> "3D Curl"
+    PageTurnStyle.SLIDE -> "Slide"
+}
+
+private fun pageTurnChipIcon(style: PageTurnStyle): ImageVector = when (style) {
+    PageTurnStyle.CURL -> Icons.Outlined.Layers
+    PageTurnStyle.SLIDE -> Icons.Outlined.ViewCarousel
 }
 
 @Preview(showBackground = true)
