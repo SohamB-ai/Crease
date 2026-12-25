@@ -12,16 +12,16 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val CreaseLightColorScheme = lightColorScheme(
-    primary = CreaseColorTokens.TerracottaAccent,
-    onPrimary = CreaseColorTokens.TerracottaOnAccent,
+    primary = CreaseColorTokens.TangerinePrimary,
+    onPrimary = CreaseColorTokens.TangerineOnPrimary,
     primaryContainer = CreaseColorTokens.TerracottaTint,
     onPrimaryContainer = CreaseColorTokens.TerracottaInk,
     secondary = CreaseColorTokens.WarmUmber,
-    onSecondary = CreaseColorTokens.TerracottaOnAccent,
+    onSecondary = CreaseColorTokens.PaperSheetElevated,
     secondaryContainer = CreaseColorTokens.WarmUmberTint,
     onSecondaryContainer = CreaseColorTokens.InkCharcoal,
-    tertiary = CreaseColorTokens.WarmUmber,
-    onTertiary = CreaseColorTokens.TerracottaOnAccent,
+    tertiary = CreaseColorTokens.BookMarigold,
+    onTertiary = CreaseColorTokens.InkCharcoal,
     background = CreaseColorTokens.CreamPaper,
     onBackground = CreaseColorTokens.InkCharcoal,
     surface = CreaseColorTokens.CreamPaper,
@@ -33,24 +33,24 @@ private val CreaseLightColorScheme = lightColorScheme(
     surfaceContainer = CreaseColorTokens.PaperSurfaceContainer,
     surfaceContainerHigh = CreaseColorTokens.PaperSurfaceHigh,
     surfaceContainerHighest = CreaseColorTokens.PaperSurfaceHigh,
-    outline = CreaseColorTokens.SoftStoneBorder,
+    outline = CreaseColorTokens.InkCharcoal,
     outlineVariant = CreaseColorTokens.SoftStoneBorder,
     error = CreaseColorTokens.EditorialError,
-    onError = CreaseColorTokens.TerracottaOnAccent,
+    onError = CreaseColorTokens.PaperSheetElevated,
     errorContainer = CreaseColorTokens.EditorialErrorContainer,
     onErrorContainer = CreaseColorTokens.InkCharcoal
 )
 
 private val CreaseDarkColorScheme = darkColorScheme(
-    primary = CreaseColorTokens.NightTerracotta,
-    onPrimary = CreaseColorTokens.NightOnTerracotta,
+    primary = CreaseColorTokens.NightTangerine,
+    onPrimary = CreaseColorTokens.NightOnTangerine,
     primaryContainer = CreaseColorTokens.NightTerracottaContainer,
     onPrimaryContainer = CreaseColorTokens.NightOnTerracottaContainer,
     secondary = CreaseColorTokens.NightWarmUmber,
     onSecondary = CreaseColorTokens.NightPaper,
     secondaryContainer = CreaseColorTokens.NightWarmUmberContainer,
     onSecondaryContainer = CreaseColorTokens.NightInk,
-    tertiary = CreaseColorTokens.NightWarmUmber,
+    tertiary = CreaseColorTokens.BookMarigoldDark,
     onTertiary = CreaseColorTokens.NightPaper,
     background = CreaseColorTokens.NightPaper,
     onBackground = CreaseColorTokens.NightInk,
@@ -81,7 +81,7 @@ object CreaseTheme {
 }
 
 /**
- * Root theme for Crease, preserving the warm editorial paper palette without dynamic color overrides.
+ * Root theme for Crease, preserving the warm stationery palette without dynamic color overrides.
  */
 @Composable
 fun CreaseTheme(

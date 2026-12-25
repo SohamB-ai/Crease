@@ -1,0 +1,148 @@
+package com.crease.reader.data.local.prefs
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.crease.reader.domain.model.ReaderPreferences
+import com.crease.reader.domain.model.ReaderTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Preferences DataStore backing `crease_reader_prefs` for global reader settings.
+ */
+@Singleton
+class ReaderPreferencesDataStore @Inject constructor(
+    private val dataStore: DataStore<Preferences>
+) {
+    private object Keys {
+        val GLOBAL_THEME = stringPreferencesKey("global_theme")
+        val KELVIN_TEMPERATURE = intPreferencesKey("kelvin_temperature")
+        val AUTO_SUNSET_WARMTH = booleanPreferencesKey("auto_sunset_warmth")
+        val SUNSET_START_HOUR = intPreferencesKey("sunset_start_hour")
+        val SUNRISE_END_HOUR = intPreferencesKey("sunrise_end_hour")
+        val PAPER_GRAIN_OPACITY = floatPreferencesKey("paper_grain_opacity")
+        val PAGE_TURN_SOUND_ENABLED = booleanPreferencesKey("page_turn_sound_enabled")
+        val PAGE_TURN_SOUND_VOLUME = floatPreferencesKey("page_turn_sound_volume")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val VOLUME_KEY_NAVIGATION = booleanPreferencesKey("volume_key_navigation")
+        val ONE_HANDED_RIGHT_TAP_NEXT = booleanPreferencesKey("one_handed_right_tap_next")
+        val SHOW_BOTTOM_PROGRESS_LINE = booleanPreferencesKey("show_bottom_progress_line")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val AUTO_DND_SANCTUARY = booleanPreferencesKey("auto_dnd_sanctuary")
+    }
+
+    val preferences: Flow<ReaderPreferences> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs ->
+            val defaults = ReaderPreferences()
+            ReaderPreferences(
+                globalTheme = prefs[Keys.GLOBAL_THEME]
+                    ?.let { raw -> ReaderTheme.entries.firstOrNull { it.name == raw } }
+                    ?: defaults.globalTheme,
+                kelvinTemperature = (prefs[Keys.KELVIN_TEMPERATURE] ?: defaults.kelvinTemperature)
+                    .coerceIn(2700, 6500),
+                autoSunsetWarmth = prefs[Keys.AUTO_SUNSET_WARMTH] ?: defaults.autoSunsetWarmth,
+                sunsetStartHour = (prefs[Keys.SUNSET_START_HOUR] ?: defaults.sunsetStartHour)
+                    .coerceIn(0, 23),
+                sunriseEndHour = (prefs[Keys.SUNRISE_END_HOUR] ?: defaults.sunriseEndHour)
+                    .coerceIn(0, 23),
+                paperGrainOpacity = (prefs[Keys.PAPER_GRAIN_OPACITY] ?: defaults.paperGrainOpacity)
+                    .coerceIn(0f, 0.08f),
+                pageTurnSoundEnabled = prefs[Keys.PAGE_TURN_SOUND_ENABLED] ?: defaults.pageTurnSoundEnabled,
+                pageTurnSoundVolume = (prefs[Keys.PAGE_TURN_SOUND_VOLUME] ?: defaults.pageTurnSoundVolume)
+                    .coerceIn(0f, 1f),
+                hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: defaults.hapticsEnabled,
+                volumeKeyNavigation = prefs[Keys.VOLUME_KEY_NAVIGATION] ?: defaults.volumeKeyNavigation,
+                oneHandedRightTapNext = prefs[Keys.ONE_HANDED_RIGHT_TAP_NEXT] ?: defaults.oneHandedRightTapNext,
+                showBottomProgressLine = prefs[Keys.SHOW_BOTTOM_PROGRESS_LINE] ?: defaults.showBottomProgressLine,
+                keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: defaults.keepScreenOn,
+                autoDndSanctuary = prefs[Keys.AUTO_DND_SANCTUARY] ?: defaults.autoDndSanctuary
+            )
+        }
+
+    suspend fun updatePreferences(transform: (ReaderPreferences) -> ReaderPreferences) {
+        dataStore.edit { mutablePrefs ->
+            val current = ReaderPreferences(
+                globalTheme = mutablePrefs[Keys.GLOBAL_THEME]
+                    ?.let { raw -> ReaderTheme.entries.firstOrNull { it.name == raw } }
+                    ?: ReaderTheme.WARM_CREAM,
+                kelvinTemperature = mutablePrefs[Keys.KELVIN_TEMPERATURE] ?: 5000,
+                autoSunsetWarmth = mutablePrefs[Keys.AUTO_SUNSET_WARMTH] ?: false,
+                sunsetStartHour = mutablePrefs[Keys.SUNSET_START_HOUR] ?: 20,
+                sunriseEndHour = mutablePrefs[Keys.SUNRISE_END_HOUR] ?: 6,
+                paperGrainOpacity = mutablePrefs[Keys.PAPER_GRAIN_OPACITY] ?: 0.04f,
+                pageTurnSoundEnabled = mutablePrefs[Keys.PAGE_TURN_SOUND_ENABLED] ?: true,
+                pageTurnSoundVolume = mutablePrefs[Keys.PAGE_TURN_SOUND_VOLUME] ?: 0.65f,
+                hapticsEnabled = mutablePrefs[Keys.HAPTICS_ENABLED] ?: true,
+                volumeKeyNavigation = mutablePrefs[Keys.VOLUME_KEY_NAVIGATION] ?: true,
+                oneHandedRightTapNext = mutablePrefs[Keys.ONE_HANDED_RIGHT_TAP_NEXT] ?: false,
+                showBottomProgressLine = mutablePrefs[Keys.SHOW_BOTTOM_PROGRESS_LINE] ?: true,
+                keepScreenOn = mutablePrefs[Keys.KEEP_SCREEN_ON] ?: true,
+                autoDndSanctuary = mutablePrefs[Keys.AUTO_DND_SANCTUARY] ?: false
+            )
+            val updated = transform(current)
+            mutablePrefs[Keys.GLOBAL_THEME] = updated.globalTheme.name
+            mutablePrefs[Keys.KELVIN_TEMPERATURE] = updated.kelvinTemperature.coerceIn(2700, 6500)
+            mutablePrefs[Keys.AUTO_SUNSET_WARMTH] = updated.autoSunsetWarmth
+            mutablePrefs[Keys.SUNSET_START_HOUR] = updated.sunsetStartHour.coerceIn(0, 23)
+            mutablePrefs[Keys.SUNRISE_END_HOUR] = updated.sunriseEndHour.coerceIn(0, 23)
+            mutablePrefs[Keys.PAPER_GRAIN_OPACITY] = updated.paperGrainOpacity.coerceIn(0f, 0.08f)
+            mutablePrefs[Keys.PAGE_TURN_SOUND_ENABLED] = updated.pageTurnSoundEnabled
+            mutablePrefs[Keys.PAGE_TURN_SOUND_VOLUME] = updated.pageTurnSoundVolume.coerceIn(0f, 1f)
+            mutablePrefs[Keys.HAPTICS_ENABLED] = updated.hapticsEnabled
+            mutablePrefs[Keys.VOLUME_KEY_NAVIGATION] = updated.volumeKeyNavigation
+            mutablePrefs[Keys.ONE_HANDED_RIGHT_TAP_NEXT] = updated.oneHandedRightTapNext
+            mutablePrefs[Keys.SHOW_BOTTOM_PROGRESS_LINE] = updated.showBottomProgressLine
+            mutablePrefs[Keys.KEEP_SCREEN_ON] = updated.keepScreenOn
+            mutablePrefs[Keys.AUTO_DND_SANCTUARY] = updated.autoDndSanctuary
+        }
+    }
+
+    suspend fun setGlobalTheme(theme: ReaderTheme) {
+        dataStore.edit { it[Keys.GLOBAL_THEME] = theme.name }
+    }
+
+    suspend fun setKelvinTemperature(kelvin: Int) {
+        dataStore.edit { it[Keys.KELVIN_TEMPERATURE] = kelvin.coerceIn(2700, 6500) }
+    }
+
+    suspend fun setPageTurnSoundEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.PAGE_TURN_SOUND_ENABLED] = enabled }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setVolumeKeyNavigation(enabled: Boolean) {
+        dataStore.edit { it[Keys.VOLUME_KEY_NAVIGATION] = enabled }
+    }
+
+    suspend fun setOneHandedRightTapNext(enabled: Boolean) {
+        dataStore.edit { it[Keys.ONE_HANDED_RIGHT_TAP_NEXT] = enabled }
+    }
+
+    suspend fun setShowBottomProgressLine(enabled: Boolean) {
+        dataStore.edit { it[Keys.SHOW_BOTTOM_PROGRESS_LINE] = enabled }
+    }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+}

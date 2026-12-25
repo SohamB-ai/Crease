@@ -1,0 +1,67 @@
+package com.crease.reader.data.local.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Data access object for the `books` table.
+ */
+@Dao
+interface BookDao {
+    @Query("SELECT * FROM books ORDER BY COALESCE(last_read_at, updated_at, created_at) DESC")
+    fun observeAllBooks(): Flow<List<BookEntity>>
+
+    @Query(
+        """
+        SELECT * FROM books
+        ORDER BY CASE WHEN last_read_at IS NULL THEN 1 ELSE 0 END ASC,
+                 last_read_at DESC,
+                 created_at DESC
+        LIMIT 1
+        """
+    )
+    fun observeMostRecentBook(): Flow<BookEntity?>
+
+    @Query("SELECT * FROM books WHERE id = :bookId LIMIT 1")
+    fun observeBookById(bookId: String): Flow<BookEntity?>
+
+    @Query("SELECT * FROM books WHERE id = :bookId LIMIT 1")
+    suspend fun getBookById(bookId: String): BookEntity?
+
+    @Query("SELECT * FROM books WHERE file_hash = :fileHash LIMIT 1")
+    suspend fun findByFileHash(fileHash: String): BookEntity?
+
+    @Query("SELECT * FROM books WHERE uri_string = :uriString LIMIT 1")
+    suspend fun findByUri(uriString: String): BookEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBook(book: BookEntity)
+
+    @Update
+    suspend fun updateBook(book: BookEntity)
+
+    @Query(
+        """
+        UPDATE books
+        SET current_page = :currentPage,
+            vertical_scroll_offset = :verticalScrollOffset,
+            last_read_at = :lastReadAt,
+            updated_at = :updatedAt
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateProgress(
+        bookId: String,
+        currentPage: Int,
+        verticalScrollOffset: Float,
+        lastReadAt: Long,
+        updatedAt: Long
+    )
+
+    @Query("DELETE FROM books WHERE id = :bookId")
+    suspend fun deleteBookById(bookId: String)
+}
