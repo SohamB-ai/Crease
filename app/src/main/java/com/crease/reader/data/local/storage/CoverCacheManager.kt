@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
+import com.crease.reader.domain.usecase.DetectReadingModeUseCase
 import com.crease.reader.domain.usecase.PageVisualSample
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -14,11 +15,10 @@ import java.io.File
 import java.io.FileOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Extracted Page 1 WebP thumbnail and pages 1-3 visual samples for auto-detection.
+ * Extracted Page 1 WebP thumbnail and sampled interior-page visual summaries for auto-detection.
  */
 data class PdfExtractionResult(
     val totalPages: Int,
@@ -28,7 +28,7 @@ data class PdfExtractionResult(
 
 /**
  * Extracts compressed 360px-wide WebP cover art into `filesDir/covers/{book_id}.webp`
- * and samples pages 1-3 for reading-mode auto-detection, closing PdfRenderer safely on completion.
+ * and samples interior pages for reading-mode auto-detection, closing PdfRenderer safely on completion.
  */
 @Singleton
 class CoverCacheManager @Inject constructor(
@@ -59,7 +59,7 @@ class CoverCacheManager @Inject constructor(
                 }
 
                 val coverPath = renderPageOneWebp(renderer, bookId)
-                val samples = sampleInitialPages(renderer, minOf(3, totalPages))
+                val samples = sampleInteriorPages(renderer, totalPages)
 
                 PdfExtractionResult(
                     totalPages = totalPages,
@@ -110,21 +110,34 @@ class CoverCacheManager @Inject constructor(
         }
     }
 
-    private fun sampleInitialPages(renderer: PdfRenderer, count: Int): List<PageVisualSample> {
-        val samples = ArrayList<PageVisualSample>(count)
-        for (index in 0 until count) {
+    private fun sampleInteriorPages(renderer: PdfRenderer, totalPages: Int): List<PageVisualSample> {
+        val pageIndices = selectSamplePageIndices(totalPages)
+        val samples = ArrayList<PageVisualSample>(pageIndices.size)
+        for (index in pageIndices) {
             renderer.openPage(index).use { page ->
                 val rawW = page.width.coerceAtLeast(1)
                 val rawH = page.height.coerceAtLeast(1)
-                val scale = (SAMPLE_MAX_DIMENSION.toFloat() / maxOf(rawW, rawH).toFloat()).coerceAtMost(1f)
-                val sampleW = (rawW * scale).roundToInt().coerceAtLeast(24)
-                val sampleH = (rawH * scale).roundToInt().coerceAtLeast(24)
+                val sampleW = SAMPLE_TARGET_WIDTH_PX
+                val sampleH = (sampleW.toFloat() * rawH / rawW)
+                    .roundToInt()
+                    .coerceIn(1, SAMPLE_MAX_HEIGHT_PX)
 
                 val bitmap = Bitmap.createBitmap(sampleW, sampleH, Bitmap.Config.ARGB_8888)
                 try {
                     bitmap.eraseColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    samples.add(analyzeBitmap(bitmap, rawW, rawH))
+
+                    val pixels = IntArray(sampleW * sampleH)
+                    bitmap.getPixels(pixels, 0, sampleW, 0, 0, sampleW, sampleH)
+                    samples.add(
+                        DetectReadingModeUseCase.extractPageSample(
+                            pixels = pixels,
+                            width = sampleW,
+                            height = sampleH,
+                            originalWidth = rawW,
+                            originalHeight = rawH
+                        )
+                    )
                 } finally {
                     bitmap.recycle()
                 }
@@ -133,66 +146,22 @@ class CoverCacheManager @Inject constructor(
         return samples
     }
 
-    private fun analyzeBitmap(bitmap: Bitmap, originalWidth: Int, originalHeight: Int): PageVisualSample {
-        val w = bitmap.width
-        val h = bitmap.height
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-
-        val luma = IntArray(w * h)
-        val hsv = FloatArray(3)
-        var nonWhiteCount = 0
-        var saturationSum = 0f
-
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val r = (c shr 16) and 0xFF
-            val g = (c shr 8) and 0xFF
-            val b = c and 0xFF
-            val y = (r * 299 + g * 587 + b * 114) / 1000
-            luma[i] = y
-
-            if (y < 242) {
-                nonWhiteCount++
-                Color.RGBToHSV(r, g, b, hsv)
-                saturationSum += hsv[1]
-            }
-        }
-
-        var edgeCount = 0
-        val totalInterior = ((w - 1) * (h - 1)).coerceAtLeast(1)
-        for (row in 0 until h - 1) {
-            val rowOffset = row * w
-            for (col in 0 until w - 1) {
-                val idx = rowOffset + col
-                val cur = luma[idx]
-                val dx = abs(cur - luma[idx + 1])
-                val dy = abs(cur - luma[idx + w])
-                if (dx + dy >= EDGE_GRADIENT_THRESHOLD) {
-                    edgeCount++
-                }
-            }
-        }
-
-        val totalPixels = pixels.size.coerceAtLeast(1)
-        val nonWhiteRatio = nonWhiteCount.toFloat() / totalPixels.toFloat()
-        val meanSaturation = if (nonWhiteCount > 0) saturationSum / nonWhiteCount.toFloat() else 0f
-        val edgeDensity = edgeCount.toFloat() / totalInterior.toFloat()
-
-        return PageVisualSample(
-            width = originalWidth,
-            height = originalHeight,
-            meanSaturation = meanSaturation,
-            edgeDensity = edgeDensity,
-            nonWhiteRatio = nonWhiteRatio
-        )
-    }
-
     companion object {
         private const val COVER_TARGET_WIDTH_PX = 360
         private const val COVER_MAX_HEIGHT_PX = 960
         private const val COVER_WEBP_QUALITY = 85
-        private const val SAMPLE_MAX_DIMENSION = 160
-        private const val EDGE_GRADIENT_THRESHOLD = 48
+        private const val SAMPLE_TARGET_WIDTH_PX = 200
+        private const val SAMPLE_MAX_HEIGHT_PX = 4096
+        private const val MAX_SHORT_BOOK_SAMPLES = 4
+        private val INTERIOR_SAMPLE_FRACTIONS = floatArrayOf(0.20f, 0.35f, 0.50f, 0.65f)
+
+        internal fun selectSamplePageIndices(totalPages: Int): List<Int> = when {
+            totalPages <= 0 -> emptyList()
+            totalPages == 1 -> listOf(0)
+            totalPages < 8 -> (1 until totalPages).take(MAX_SHORT_BOOK_SAMPLES)
+            else -> INTERIOR_SAMPLE_FRACTIONS
+                .map { fraction -> (totalPages * fraction).roundToInt().coerceIn(0, totalPages - 1) }
+                .distinct()
+        }
     }
 }
