@@ -1,8 +1,10 @@
 package com.crease.reader.ui.reader
 
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,14 +54,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -78,9 +86,14 @@ import com.crease.reader.engine.visual.BlueLightMatrixFactory
 import com.crease.reader.ui.reader.modes.CurlPagedBookCanvas
 import com.crease.reader.ui.reader.modes.PagedBookCanvas
 import com.crease.reader.ui.reader.modes.VerticalManhwaList
+import com.crease.reader.ui.reader.overlays.BookmarksSheet
+import com.crease.reader.ui.reader.overlays.DndPolicyPermissionDialog
+import com.crease.reader.ui.reader.overlays.QuickPeekSnapBackPill
 import com.crease.reader.ui.reader.overlays.ReaderBottomControlSheet
 import com.crease.reader.ui.reader.overlays.ReaderProgressHairline
 import com.crease.reader.ui.reader.overlays.ReaderTopHudBar
+import com.crease.reader.ui.reader.overlays.RibbonBookmarkOverlay
+import com.crease.reader.ui.reader.overlays.ribbonPullDownGesture
 import com.crease.reader.ui.theme.CreaseTheme
 import com.crease.reader.ui.theme.TactileSurface
 import com.crease.reader.ui.theme.tactileOffsetShadow
@@ -160,7 +173,7 @@ fun ReaderScreen(
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.onReaderPaused()
+            viewModel.onReaderDisposed()
         }
     }
 
@@ -231,10 +244,32 @@ fun ReaderScreen(
         }
     }
 
+    val density = LocalDensity.current
+    val ribbonPlaceThresholdPx = with(density) { 56.dp.toPx() }
+    val ribbonRemoveThresholdPx = with(density) { 36.dp.toPx() }
+    var readerViewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var isCanvasZoomed by remember { mutableStateOf(false) }
+    var ribbonDragExtensionFraction by remember { mutableStateOf<Float?>(null) }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(canvasBg)
+            .onSizeChanged { readerViewportSize = it }
+            .ribbonPullDownGesture(
+                enabled = !isCanvasZoomed &&
+                    !uiState.isHudVisible &&
+                    uiState.errorMessage == null &&
+                    !uiState.isLoading &&
+                    uiState.pageCount > 0,
+                isRibbonOnCurrentPage = uiState.isCurrentPageRibbon,
+                viewportSizeProvider = { readerViewportSize },
+                placeThresholdPx = ribbonPlaceThresholdPx,
+                removeThresholdPx = ribbonRemoveThresholdPx,
+                onPullFractionChanged = { ribbonDragExtensionFraction = it },
+                onThresholdCrossed = viewModel::onTriggerRibbonThresholdHaptic,
+                onToggleRibbon = viewModel::onToggleRibbonBookmark
+            )
     ) {
         when {
             uiState.errorMessage != null -> {
@@ -330,7 +365,8 @@ fun ReaderScreen(
                                         )
                                     },
                                     onToggleHud = viewModel::onToggleHud,
-                                    activeKelvin = activeKelvin
+                                    activeKelvin = activeKelvin,
+                                    onZoomChanged = { isCanvasZoomed = it }
                                 )
                             } else {
                                 PagedBookCanvas(
@@ -362,7 +398,8 @@ fun ReaderScreen(
                                     },
                                     onToggleHud = viewModel::onToggleHud,
                                     activeTheme = activeTheme,
-                                    paperGrainOpacity = uiState.preferences.paperGrainOpacity
+                                    paperGrainOpacity = uiState.preferences.paperGrainOpacity,
+                                    onZoomChanged = { isCanvasZoomed = it }
                                 )
                             }
                         }
@@ -391,7 +428,8 @@ fun ReaderScreen(
                                     )
                                 },
                                 onScrollPositionChanged = viewModel::onManhwaScrollChanged,
-                                onToggleHud = viewModel::onToggleHud
+                                onToggleHud = viewModel::onToggleHud,
+                                onZoomChanged = { isCanvasZoomed = it }
                             )
                         }
                     }
@@ -425,8 +463,17 @@ fun ReaderScreen(
             )
         }
 
-        // Minimal HUD overlays kept in standard LTR regardless of Manga RTL reading mode
+        // Minimal HUD, Ribbon Bookmark, and Quick-Peek overlays kept in standard LTR regardless of Manga RTL reading mode
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            if (uiState.errorMessage == null && !uiState.isLoading && uiState.pageCount > 0) {
+                RibbonBookmarkOverlay(
+                    isRibbonOnCurrentPage = uiState.isCurrentPageRibbon,
+                    isHudVisible = uiState.isHudVisible,
+                    dragExtensionFraction = ribbonDragExtensionFraction,
+                    onTapRibbon = viewModel::onToggleRibbonBookmark
+                )
+            }
+
             AnimatedVisibility(
                 visible = uiState.isHudVisible && uiState.errorMessage == null,
                 enter = fadeIn() + slideInVertically { -it },
@@ -440,44 +487,111 @@ fun ReaderScreen(
                         viewModel.flushProgressImmediately()
                         onNavigateBack()
                     },
-                    onToggleBookmark = viewModel::onToggleBookmark
+                    onToggleBookmark = viewModel::onToggleBookmark,
+                    isRibbonOnCurrentPage = uiState.isCurrentPageRibbon,
+                    isSanctuaryEnabled = uiState.preferences.autoDndSanctuary,
+                    isSanctuaryActive = uiState.isSanctuaryActive,
+                    onToggleSanctuary = viewModel::onToggleSanctuary,
+                    onOpenBookmarksSheet = viewModel::onOpenBookmarksSheet
                 )
             }
 
-            AnimatedVisibility(
-                visible = uiState.isHudVisible && uiState.errorMessage == null && uiState.book != null,
-                enter = fadeIn() + slideInVertically { it },
-                exit = fadeOut() + slideOutVertically { it },
-                modifier = Modifier.align(Alignment.BottomCenter)
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                ReaderBottomControlSheet(
-                    currentPage = uiState.currentPage,
-                    pageCount = uiState.pageCount,
-                    activeTheme = activeTheme,
-                    autoCropEnabled = uiState.autoCropEnabled,
-                    pageTurnSoundEnabled = uiState.preferences.pageTurnSoundEnabled,
-                    hapticsEnabled = uiState.preferences.hapticsEnabled,
-                    activeMode = uiState.activeReadingMode,
-                    onScrubToPage = viewModel::onScrubToPage,
-                    onSelectTheme = viewModel::onSelectTheme,
-                    onToggleAutoCrop = viewModel::onToggleAutoCrop,
-                    onToggleSound = viewModel::onToggleSound,
-                    onToggleHaptics = viewModel::onToggleHaptics,
-                    onCycleMode = viewModel::onCycleMode,
-                    estimatedTimeLeft = uiState.estimatedTimeLeft,
-                    orientationLock = uiState.preferences.orientationLock,
-                    pageTurnStyle = uiState.preferences.pageTurnStyle,
-                    onCycleOrientationLock = viewModel::onCycleOrientationLock,
-                    onTogglePageTurnStyle = viewModel::onTogglePageTurnStyle,
-                    activeKelvin = activeKelvin,
-                    isUsingBookOverride = uiState.isUsingBookOverride,
-                    isSunsetScheduleActive = uiState.isSunsetScheduleActive,
-                    onSetKelvinTemperature = viewModel::onSetKelvinTemperature,
-                    onToggleBookOverride = viewModel::onToggleBookOverride,
-                    onResetBookAppearanceOverride = viewModel::onResetBookAppearanceOverride
-                )
+                AnimatedVisibility(
+                    visible = uiState.isQuickPeekVisible &&
+                        uiState.errorMessage == null &&
+                        uiState.book != null &&
+                        uiState.pageCount > 0,
+                    enter = fadeIn() + slideInVertically { it / 2 },
+                    exit = fadeOut() + slideOutVertically { it / 2 }
+                ) {
+                    val anchorPage = uiState.quickPeekAnchorPage ?: 0
+                    QuickPeekSnapBackPill(
+                        anchorPage = anchorPage,
+                        onSnapBack = viewModel::onSnapBackToAnchor,
+                        modifier = Modifier.then(
+                            if (!uiState.isHudVisible) {
+                                Modifier
+                                    .navigationBarsPadding()
+                                    .padding(bottom = 20.dp)
+                            } else {
+                                Modifier.padding(bottom = 2.dp)
+                            }
+                        )
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = uiState.isHudVisible && uiState.errorMessage == null && uiState.book != null,
+                    enter = fadeIn() + slideInVertically { it },
+                    exit = fadeOut() + slideOutVertically { it }
+                ) {
+                    ReaderBottomControlSheet(
+                        currentPage = uiState.currentPage,
+                        pageCount = uiState.pageCount,
+                        activeTheme = activeTheme,
+                        autoCropEnabled = uiState.autoCropEnabled,
+                        pageTurnSoundEnabled = uiState.preferences.pageTurnSoundEnabled,
+                        hapticsEnabled = uiState.preferences.hapticsEnabled,
+                        activeMode = uiState.activeReadingMode,
+                        onScrubToPage = viewModel::onScrubToPage,
+                        onSelectTheme = viewModel::onSelectTheme,
+                        onToggleAutoCrop = viewModel::onToggleAutoCrop,
+                        onToggleSound = viewModel::onToggleSound,
+                        onToggleHaptics = viewModel::onToggleHaptics,
+                        onCycleMode = viewModel::onCycleMode,
+                        estimatedTimeLeft = uiState.estimatedTimeLeft,
+                        orientationLock = uiState.preferences.orientationLock,
+                        pageTurnStyle = uiState.preferences.pageTurnStyle,
+                        onCycleOrientationLock = viewModel::onCycleOrientationLock,
+                        onTogglePageTurnStyle = viewModel::onTogglePageTurnStyle,
+                        activeKelvin = activeKelvin,
+                        isUsingBookOverride = uiState.isUsingBookOverride,
+                        isSunsetScheduleActive = uiState.isSunsetScheduleActive,
+                        onSetKelvinTemperature = viewModel::onSetKelvinTemperature,
+                        onToggleBookOverride = viewModel::onToggleBookOverride,
+                        onResetBookAppearanceOverride = viewModel::onResetBookAppearanceOverride,
+                        bookmarkCount = uiState.bookmarks.size,
+                        onOpenBookmarksSheet = viewModel::onOpenBookmarksSheet,
+                        onScrubStart = viewModel::onScrubStart,
+                        onScrubFinished = viewModel::onScrubFinished
+                    )
+                }
             }
         }
+    }
+
+    if (uiState.showBookmarksSheet && uiState.book != null) {
+        BookmarksSheet(
+            bookmarks = uiState.bookmarks,
+            currentPage = uiState.currentPage,
+            pageCount = uiState.pageCount,
+            isCurrentPageBookmarked = uiState.isCurrentPageBookmarked,
+            isCurrentPageRibbon = uiState.isCurrentPageRibbon,
+            onDismiss = viewModel::onDismissBookmarksSheet,
+            onJumpToBookmark = viewModel::onJumpToBookmark,
+            onDeleteBookmark = viewModel::onDeleteBookmark,
+            onToggleCurrentPageBookmark = viewModel::onToggleBookmark,
+            onToggleCurrentPageRibbon = viewModel::onToggleRibbonBookmark
+        )
+    }
+
+    if (uiState.showDndPermissionDialog) {
+        DndPolicyPermissionDialog(
+            onOpenSystemSettings = {
+                viewModel.onOpenDndPermissionSettings()
+                runCatching {
+                    val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    view.context.startActivity(intent)
+                }
+            },
+            onDismiss = viewModel::onDismissDndPermissionDialog
+        )
     }
 }
 

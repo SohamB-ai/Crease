@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.ui.reader.ReaderInputLogic
+import com.crease.reader.ui.reader.ReaderJumpTarget
 import com.crease.reader.ui.reader.ReaderTapAction
 import com.crease.reader.ui.reader.VolumeKeyAction
 import kotlinx.coroutines.CancellationException
@@ -68,13 +69,14 @@ fun VerticalManhwaList(
     colorFilter: ColorFilter?,
     canvasBackgroundColor: Color,
     volumeKeyEvents: SharedFlow<VolumeKeyAction>,
-    jumpToPageEvents: SharedFlow<Int>,
+    jumpToPageEvents: SharedFlow<ReaderJumpTarget>,
     getCachedAspectRatio: (Int) -> Float?,
     onLoadAspectRatio: suspend (Int) -> Float,
     onRenderManhwaPage: suspend (pageIndex: Int, targetWidthPx: Int) -> Bitmap,
-    onScrollPositionChanged: (firstVisibleItemIndex: Int, offsetRatio: Float) -> Unit,
+    onScrollPositionChanged: (firstVisibleItemIndex: Int, offsetRatio: Float, isUserScroll: Boolean) -> Unit,
     onToggleHud: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onZoomChanged: (Boolean) -> Unit = {}
 ) {
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -100,6 +102,11 @@ fun VerticalManhwaList(
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     val coroutineScope = rememberCoroutineScope()
     val latestPageCount by rememberUpdatedState(pageCount)
+    var suppressedJumpPage by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(zoomScale) {
+        onZoomChanged(ReaderInputLogic.isZoomed(zoomScale))
+    }
 
     // Persist exact index + normalized offset ratio within the top visible item
     LaunchedEffect(listState) {
@@ -112,11 +119,15 @@ fun VerticalManhwaList(
                 ?.coerceAtLeast(1)
                 ?: 1
             val ratio = (firstOffsetPx.toFloat() / firstItemHeight.toFloat()).coerceIn(0f, 0.999f)
-            firstIndex to ratio
+            Triple(firstIndex, ratio, listState.isScrollInProgress)
         }
             .distinctUntilChanged()
-            .collect { (index, ratio) ->
-                onScrollPositionChanged(index, ratio)
+            .collect { (index, ratio, isScrolling) ->
+                val isSuppressed = !isScrolling && suppressedJumpPage == index
+                if (isScrolling) {
+                    suppressedJumpPage = null
+                }
+                onScrollPositionChanged(index, ratio, isScrolling && !isSuppressed)
             }
     }
 
@@ -133,14 +144,21 @@ fun VerticalManhwaList(
         }
     }
 
-    // Instant strip jump from HUD scrubber
+    // Instant strip jump from HUD scrubber / Quick-Peek / Bookmarks
     LaunchedEffect(jumpToPageEvents, listState) {
         jumpToPageEvents.collect { target ->
             val maxIndex = (latestPageCount - 1).coerceAtLeast(0)
-            val clamped = target.coerceIn(0, maxIndex)
+            val clamped = target.pageIndex.coerceIn(0, maxIndex)
+            val widthPx = if (viewportSize.width > 0) viewportSize.width else estimatedViewportWidthPx
+            val itemHeightPx = (
+                widthPx.toFloat() /
+                    (getCachedAspectRatio(clamped) ?: DEFAULT_MANHWA_ASPECT_RATIO).coerceAtLeast(0.1f)
+                ).roundToInt().coerceAtLeast(1)
+            val offsetPx = (target.scrollOffset.coerceIn(0f, 0.999f) * itemHeightPx).roundToInt()
+            suppressedJumpPage = clamped
             zoomScale = ReaderInputLogic.MIN_ZOOM_SCALE
             panOffset = Offset.Zero
-            listState.scrollToItem(clamped, 0)
+            listState.scrollToItem(clamped, offsetPx)
         }
     }
 

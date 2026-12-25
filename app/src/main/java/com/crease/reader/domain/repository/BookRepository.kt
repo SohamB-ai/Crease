@@ -2,6 +2,7 @@ package com.crease.reader.domain.repository
 
 import android.net.Uri
 import com.crease.reader.domain.model.Book
+import com.crease.reader.domain.model.Bookmark
 import com.crease.reader.domain.model.ImportCandidate
 import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
@@ -40,12 +41,19 @@ interface BookRepository {
     )
     suspend fun renameBook(bookId: String, newTitle: String)
     suspend fun relinkBookUri(bookId: String, newUri: Uri)
+    fun observeBookmarksForBook(bookId: String): Flow<List<Bookmark>>
     fun observeBookmarkedPages(bookId: String): Flow<Set<Int>>
     suspend fun toggleBookmark(
         bookId: String,
         pageNumber: Int,
         scrollOffset: Float = 0f
     )
+    suspend fun toggleRibbonBookmark(
+        bookId: String,
+        pageNumber: Int,
+        scrollOffset: Float = 0f
+    ): Boolean
+    suspend fun deleteBookmark(bookmarkId: String)
     fun observeAllReadingSessions(): Flow<List<ReadingSession>>
     fun observeSessionsForBook(bookId: String): Flow<List<ReadingSession>>
     suspend fun recordReadingSession(

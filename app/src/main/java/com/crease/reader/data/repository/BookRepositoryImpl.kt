@@ -13,6 +13,7 @@ import com.crease.reader.data.local.storage.SafPermissionManager
 import com.crease.reader.domain.engine.PdfAccessException
 import com.crease.reader.domain.engine.PdfOpenErrorKind
 import com.crease.reader.domain.model.Book
+import com.crease.reader.domain.model.Bookmark
 import com.crease.reader.domain.model.FileFormat
 import com.crease.reader.domain.model.ImportCandidate
 import com.crease.reader.domain.model.ReaderTheme
@@ -283,6 +284,10 @@ class BookRepositoryImpl @Inject constructor(
         }
     }
 
+    override fun observeBookmarksForBook(bookId: String): Flow<List<Bookmark>> =
+        bookmarkDao.observeBookmarksForBook(bookId)
+            .map { entities -> entities.map { it.toDomain() } }
+
     override fun observeBookmarkedPages(bookId: String): Flow<Set<Int>> =
         bookmarkDao.observeBookmarksForBook(bookId)
             .map { bookmarks -> bookmarks.map { it.pageNumber }.toSet() }
@@ -310,6 +315,27 @@ class BookRepositoryImpl @Inject constructor(
                     )
                 )
             }
+        }
+    }
+
+    override suspend fun toggleRibbonBookmark(
+        bookId: String,
+        pageNumber: Int,
+        scrollOffset: Float
+    ): Boolean = withContext(Dispatchers.IO) {
+        val safePage = pageNumber.coerceAtLeast(0)
+        bookmarkDao.toggleRibbonAtPage(
+            bookId = bookId,
+            pageNumber = safePage,
+            scrollOffset = scrollOffset.coerceIn(0f, 1f),
+            bookmarkId = UUID.randomUUID().toString(),
+            createdAt = System.currentTimeMillis()
+        )
+    }
+
+    override suspend fun deleteBookmark(bookmarkId: String) {
+        withContext(Dispatchers.IO) {
+            bookmarkDao.deleteBookmarkById(bookmarkId)
         }
     }
 

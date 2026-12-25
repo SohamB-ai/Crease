@@ -13,6 +13,7 @@ import com.crease.reader.domain.engine.PageRenderRequest
 import com.crease.reader.domain.engine.PdfErrorMapper
 import com.crease.reader.domain.engine.PdfOpenErrorKind
 import com.crease.reader.domain.model.Book
+import com.crease.reader.domain.model.Bookmark
 import com.crease.reader.domain.model.OrientationLock
 import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderPreferences
@@ -22,10 +23,13 @@ import com.crease.reader.domain.model.ReadingSession
 import com.crease.reader.domain.repository.BookRepository
 import com.crease.reader.domain.usecase.EstimateTimeLeftUseCase
 import com.crease.reader.domain.usecase.ResolveReaderAppearanceUseCase
+import com.crease.reader.engine.tactile.DndSanctuaryManager
 import com.crease.reader.engine.tactile.HapticFeedbackController
 import com.crease.reader.engine.tactile.PaperFoleyPlayer
+import com.crease.reader.engine.tactile.SanctuaryEntryResult
 import com.crease.reader.engine.visual.BlueLightMatrixFactory
 import com.crease.reader.ui.navigation.CreaseDestination
+import com.crease.reader.ui.reader.overlays.QuickPeekState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +53,14 @@ import javax.inject.Inject
 import kotlin.math.max
 
 /**
+ * Target coordinates for programmatic page jumps (scrubber, Quick-Peek snap-back, bookmarks).
+ */
+data class ReaderJumpTarget(
+    val pageIndex: Int,
+    val scrollOffset: Float = 0f
+)
+
+/**
  * Immutable presentation state for [ReaderScreen] across Book, Manga, and Manhwa modes.
  */
 data class ReaderUiState(
@@ -67,14 +79,33 @@ data class ReaderUiState(
     val isUsingBookOverride: Boolean = false,
     val isSunsetScheduleActive: Boolean = false,
     val autoCropEnabled: Boolean = true,
-    val bookmarkedPages: Set<Int> = emptySet(),
+    val bookmarks: List<Bookmark> = emptyList(),
+    val quickPeekState: QuickPeekState = QuickPeekState(),
+    val isSanctuaryActive: Boolean = false,
+    val showDndPermissionDialog: Boolean = false,
+    val showBookmarksSheet: Boolean = false,
     val estimatedTimeLeft: String? = null
 ) {
     val activeReadingMode: ReadingMode
         get() = book?.readingMode ?: ReadingMode.BOOK
 
+    val activeRibbonBookmark: Bookmark?
+        get() = bookmarks.firstOrNull { it.isRibbon }
+
+    val bookmarkedPages: Set<Int>
+        get() = bookmarks.map { it.pageNumber }.toSet()
+
     val isCurrentPageBookmarked: Boolean
         get() = currentPage in bookmarkedPages
+
+    val isCurrentPageRibbon: Boolean
+        get() = activeRibbonBookmark?.pageNumber == currentPage
+
+    val isQuickPeekVisible: Boolean
+        get() = quickPeekState.isPillVisible
+
+    val quickPeekAnchorPage: Int?
+        get() = quickPeekState.anchorPage
 
     val progressFraction: Float
         get() = when {
@@ -100,6 +131,7 @@ class ReaderViewModel @Inject constructor(
     private val preferencesDataStore: ReaderPreferencesDataStore,
     private val paperFoleyPlayer: PaperFoleyPlayer,
     private val hapticFeedbackController: HapticFeedbackController,
+    private val dndSanctuaryManager: DndSanctuaryManager,
     private val estimateTimeLeftUseCase: EstimateTimeLeftUseCase,
     private val resolveReaderAppearanceUseCase: ResolveReaderAppearanceUseCase,
     val volumeKeyController: VolumeKeyController
@@ -118,8 +150,8 @@ class ReaderViewModel @Inject constructor(
 
     private val localTimeFlow = MutableStateFlow(LocalTime.now())
 
-    private val _jumpToPageEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
-    val jumpToPageEvents: SharedFlow<Int> = _jumpToPageEvents.asSharedFlow()
+    private val _jumpToPageEvents = MutableSharedFlow<ReaderJumpTarget>(extraBufferCapacity = 16)
+    val jumpToPageEvents: SharedFlow<ReaderJumpTarget> = _jumpToPageEvents.asSharedFlow()
 
     private val _effects = MutableSharedFlow<ReaderEffect>(extraBufferCapacity = 4)
     val effects: SharedFlow<ReaderEffect> = _effects.asSharedFlow()
@@ -142,6 +174,7 @@ class ReaderViewModel @Inject constructor(
     private var cachedModeSessions: List<ReadingSession> = emptyList()
 
     private var isLifecycleResumed: Boolean = false
+    private var pendingDndEnableAfterSettings: Boolean = false
     private var openedUriString: String? = null
     private var openJob: Job? = null
     private var debounceSaveJob: Job? = null
@@ -165,6 +198,9 @@ class ReaderViewModel @Inject constructor(
                 _uiState.update { state ->
                     applyResolvedAppearance(state.copy(preferences = prefs))
                 }
+                if (isLifecycleResumed) {
+                    syncSanctuaryForCurrentState(prefs.autoDndSanctuary)
+                }
             }
         }
     }
@@ -181,8 +217,8 @@ class ReaderViewModel @Inject constructor(
 
     private fun observeBookmarks() {
         viewModelScope.launch {
-            bookRepository.observeBookmarkedPages(route.bookId).collect { pages ->
-                _uiState.update { it.copy(bookmarkedPages = pages) }
+            bookRepository.observeBookmarksForBook(route.bookId).collect { list ->
+                _uiState.update { it.copy(bookmarks = list) }
             }
         }
     }
@@ -366,10 +402,15 @@ class ReaderViewModel @Inject constructor(
         if (state.pageCount <= 0) return
 
         val clampedPage = pageIndex.coerceIn(0, state.pageCount - 1)
-        _uiState.update {
-            it.copy(
+        _uiState.update { current ->
+            current.copy(
                 currentPage = clampedPage,
-                verticalScrollOffset = 0f
+                verticalScrollOffset = 0f,
+                quickPeekState = if (triggerTactile) {
+                    current.quickPeekState.onManualPageTurn()
+                } else {
+                    current.quickPeekState
+                }
             )
         }
         recomputeEstimatedTimeLeft()
@@ -405,17 +446,31 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    fun onManhwaScrollChanged(firstVisibleItemIndex: Int, scrollOffsetRatio: Float) {
+    fun onManhwaScrollChanged(
+        firstVisibleItemIndex: Int,
+        scrollOffsetRatio: Float,
+        isUserScroll: Boolean = false
+    ) {
         val state = _uiState.value
         val activeBook = state.book ?: return
         if (state.pageCount <= 0) return
 
         val clampedPage = firstVisibleItemIndex.coerceIn(0, state.pageCount - 1)
         val clampedOffset = scrollOffsetRatio.coerceIn(0f, 0.999f)
-        _uiState.update {
-            it.copy(
+        _uiState.update { current ->
+            val nextPeek = if (
+                isUserScroll &&
+                current.quickPeekState.isPillVisible &&
+                clampedPage != current.quickPeekState.peekPage
+            ) {
+                current.quickPeekState.onManualPageTurn()
+            } else {
+                current.quickPeekState
+            }
+            current.copy(
                 currentPage = clampedPage,
-                verticalScrollOffset = clampedOffset
+                verticalScrollOffset = clampedOffset,
+                quickPeekState = nextPeek
             )
         }
         recomputeEstimatedTimeLeft()
@@ -433,22 +488,65 @@ class ReaderViewModel @Inject constructor(
         _uiState.update { it.copy(isHudVisible = false) }
     }
 
+    fun onScrubStart() {
+        _uiState.update { current ->
+            current.copy(quickPeekState = current.quickPeekState.onScrubStart(current.currentPage))
+        }
+    }
+
     fun onScrubToPage(pageIndex: Int) {
         val state = _uiState.value
         val activeBook = state.book ?: return
         if (state.pageCount <= 0) return
 
         val clampedPage = pageIndex.coerceIn(0, state.pageCount - 1)
-        _uiState.update {
-            it.copy(
+        _uiState.update { current ->
+            current.copy(
                 currentPage = clampedPage,
-                verticalScrollOffset = 0f
+                verticalScrollOffset = 0f,
+                quickPeekState = current.quickPeekState.onScrubToPage(
+                    currentPageBeforeScrub = current.currentPage,
+                    targetPage = clampedPage
+                )
             )
         }
         recomputeEstimatedTimeLeft()
-        _jumpToPageEvents.tryEmit(clampedPage)
+        _jumpToPageEvents.tryEmit(ReaderJumpTarget(pageIndex = clampedPage, scrollOffset = 0f))
 
         if (progressTracker.stage(activeBook.id, clampedPage, 0f)) {
+            scheduleDebouncedSave()
+        }
+    }
+
+    fun onScrubFinished() {
+        _uiState.update { current ->
+            current.copy(quickPeekState = current.quickPeekState.onScrubFinished())
+        }
+    }
+
+    fun onSnapBackToAnchor() {
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        if (state.pageCount <= 0) return
+
+        val (anchor, clearedPeek) = state.quickPeekState.onSnapBack()
+        if (anchor == null) {
+            _uiState.update { it.copy(quickPeekState = clearedPeek) }
+            return
+        }
+
+        val clampedAnchor = anchor.coerceIn(0, state.pageCount - 1)
+        _uiState.update {
+            it.copy(
+                currentPage = clampedAnchor,
+                verticalScrollOffset = 0f,
+                quickPeekState = clearedPeek
+            )
+        }
+        recomputeEstimatedTimeLeft()
+        _jumpToPageEvents.tryEmit(ReaderJumpTarget(pageIndex = clampedAnchor, scrollOffset = 0f))
+
+        if (progressTracker.stage(activeBook.id, clampedAnchor, 0f)) {
             scheduleDebouncedSave()
         }
     }
@@ -586,6 +684,125 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun onToggleRibbonBookmark() {
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        if (state.pageCount <= 0) return
+
+        val page = state.currentPage.coerceIn(0, state.pageCount - 1)
+        val offset = if (state.activeReadingMode == ReadingMode.MANHWA) {
+            state.verticalScrollOffset
+        } else {
+            0f
+        }
+        hapticFeedbackController.triggerRibbonTick(state.preferences.hapticsEnabled)
+        viewModelScope.launch {
+            bookRepository.toggleRibbonBookmark(
+                bookId = activeBook.id,
+                pageNumber = page,
+                scrollOffset = offset
+            )
+        }
+    }
+
+    fun onTriggerRibbonThresholdHaptic() {
+        hapticFeedbackController.triggerRibbonTick(_uiState.value.preferences.hapticsEnabled)
+    }
+
+    fun onOpenBookmarksSheet() {
+        _uiState.update { it.copy(showBookmarksSheet = true) }
+    }
+
+    fun onDismissBookmarksSheet() {
+        _uiState.update { it.copy(showBookmarksSheet = false) }
+    }
+
+    fun onDeleteBookmark(bookmarkId: String) {
+        viewModelScope.launch {
+            bookRepository.deleteBookmark(bookmarkId)
+        }
+    }
+
+    fun onJumpToBookmark(bookmark: Bookmark) {
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        if (state.pageCount <= 0) return
+
+        val clampedPage = bookmark.pageNumber.coerceIn(0, state.pageCount - 1)
+        val clampedOffset = if (state.activeReadingMode == ReadingMode.MANHWA) {
+            bookmark.scrollOffset.coerceIn(0f, 0.999f)
+        } else {
+            0f
+        }
+
+        _uiState.update {
+            it.copy(
+                currentPage = clampedPage,
+                verticalScrollOffset = clampedOffset,
+                quickPeekState = it.quickPeekState.clear(),
+                showBookmarksSheet = false,
+                isHudVisible = false
+            )
+        }
+        recomputeEstimatedTimeLeft()
+        _jumpToPageEvents.tryEmit(
+            ReaderJumpTarget(
+                pageIndex = clampedPage,
+                scrollOffset = clampedOffset
+            )
+        )
+        if (progressTracker.stage(activeBook.id, clampedPage, clampedOffset)) {
+            scheduleDebouncedSave()
+        }
+    }
+
+    fun onToggleSanctuary() {
+        val state = _uiState.value
+        if (state.preferences.autoDndSanctuary) {
+            pendingDndEnableAfterSettings = false
+            dndSanctuaryManager.exitAndRestore()
+            _uiState.update {
+                it.copy(
+                    preferences = it.preferences.copy(autoDndSanctuary = false),
+                    isSanctuaryActive = false,
+                    showDndPermissionDialog = false
+                )
+            }
+            viewModelScope.launch {
+                preferencesDataStore.setAutoDndSanctuary(false)
+            }
+        } else if (dndSanctuaryManager.isPolicyAccessGranted()) {
+            pendingDndEnableAfterSettings = false
+            val result = if (isLifecycleResumed) {
+                dndSanctuaryManager.enterSanctuary(autoDndEnabled = true)
+            } else {
+                SanctuaryEntryResult.DISABLED
+            }
+            _uiState.update {
+                it.copy(
+                    preferences = it.preferences.copy(autoDndSanctuary = true),
+                    isSanctuaryActive = result == SanctuaryEntryResult.ACTIVE,
+                    showDndPermissionDialog = false
+                )
+            }
+            viewModelScope.launch {
+                preferencesDataStore.setAutoDndSanctuary(true)
+            }
+        } else {
+            pendingDndEnableAfterSettings = true
+            _uiState.update { it.copy(showDndPermissionDialog = true) }
+        }
+    }
+
+    fun onOpenDndPermissionSettings() {
+        _uiState.update { it.copy(showDndPermissionDialog = false) }
+    }
+
+    fun onDismissDndPermissionDialog() {
+        pendingDndEnableAfterSettings = false
+        _uiState.update { it.copy(showDndPermissionDialog = false) }
+    }
+
     fun onToggleAutoCrop() {
         val state = _uiState.value
         val activeBook = state.book ?: return
@@ -711,16 +928,54 @@ class ReaderViewModel @Inject constructor(
         isLifecycleResumed = true
         startLocalClockTicker()
         val state = _uiState.value
-        val activeBook = state.book ?: return
-        if (!state.isLoading && state.errorMessage == null && state.pageCount > 0) {
+        val activeBook = state.book
+        if (activeBook != null && !state.isLoading && state.errorMessage == null && state.pageCount > 0) {
             sessionTracker.startOrResume(activeBook.id, state.currentPage)
         }
+
+        if (pendingDndEnableAfterSettings) {
+            pendingDndEnableAfterSettings = false
+            if (dndSanctuaryManager.isPolicyAccessGranted()) {
+                _uiState.update {
+                    it.copy(preferences = it.preferences.copy(autoDndSanctuary = true))
+                }
+                viewModelScope.launch {
+                    preferencesDataStore.setAutoDndSanctuary(true)
+                }
+                syncSanctuaryForCurrentState(autoDndEnabled = true)
+                return
+            }
+        }
+        syncSanctuaryForCurrentState(autoDndEnabled = _uiState.value.preferences.autoDndSanctuary)
     }
 
     fun onReaderPaused() {
         isLifecycleResumed = false
         stopLocalClockTicker()
+        dndSanctuaryManager.exitAndRestore()
+        _uiState.update { it.copy(isSanctuaryActive = false) }
         flushProgressAndSession()
+    }
+
+    fun onReaderDisposed() {
+        isLifecycleResumed = false
+        stopLocalClockTicker()
+        dndSanctuaryManager.exitAndRestore()
+        _uiState.update { it.copy(isSanctuaryActive = false) }
+        flushProgressAndSession()
+    }
+
+    private fun syncSanctuaryForCurrentState(autoDndEnabled: Boolean) {
+        val state = _uiState.value
+        if (!autoDndEnabled || state.errorMessage != null) {
+            dndSanctuaryManager.exitAndRestore()
+            _uiState.update { it.copy(isSanctuaryActive = false) }
+            return
+        }
+        val result = dndSanctuaryManager.enterSanctuary(autoDndEnabled = true)
+        _uiState.update {
+            it.copy(isSanctuaryActive = result == SanctuaryEntryResult.ACTIVE)
+        }
     }
 
     fun flushProgressImmediately() {
@@ -846,6 +1101,7 @@ class ReaderViewModel @Inject constructor(
         debounceSaveJob?.cancel()
         kelvinDebounceJob?.cancel()
         stopLocalClockTicker()
+        dndSanctuaryManager.exitAndRestore()
         val pendingKelvin = pendingKelvinSave
         pendingKelvinSave = null
         val completedSession = sessionTracker.pauseAndCollect(_uiState.value.currentPage)

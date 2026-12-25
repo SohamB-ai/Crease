@@ -196,6 +196,10 @@ class ReaderPreferencesDataStore @Inject constructor(
         dataStore.edit { it[Keys.PAPER_GRAIN_OPACITY] = clampPaperGrainOpacity(opacity) }
     }
 
+    suspend fun setAutoDndSanctuary(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_DND_SANCTUARY] = enabled }
+    }
+
     private fun clampPaperGrainOpacity(opacity: Float): Float =
         if (opacity.isNaN()) 0f else opacity.coerceIn(0f, 0.08f)
 }

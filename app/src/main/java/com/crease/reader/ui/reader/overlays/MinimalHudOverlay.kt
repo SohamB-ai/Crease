@@ -2,9 +2,11 @@ package com.crease.reader.ui.reader.overlays
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.NightsStay
 import androidx.compose.material.icons.outlined.ScreenLockLandscape
 import androidx.compose.material.icons.outlined.ScreenLockPortrait
 import androidx.compose.material.icons.outlined.ScreenRotation
@@ -44,8 +47,10 @@ import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Icon
@@ -101,13 +106,19 @@ import kotlin.math.roundToInt
 /**
  * Floating tactile pill top bar for the minimal Reader HUD (`03_reader_hud`).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReaderTopHudBar(
     title: String,
     isBookmarked: Boolean,
     onNavigateBack: () -> Unit,
     onToggleBookmark: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isRibbonOnCurrentPage: Boolean = false,
+    isSanctuaryEnabled: Boolean = false,
+    isSanctuaryActive: Boolean = false,
+    onToggleSanctuary: () -> Unit = {},
+    onOpenBookmarksSheet: () -> Unit = {}
 ) {
     val swallowInteraction = remember { MutableInteractionSource() }
 
@@ -136,7 +147,7 @@ fun ReaderTopHudBar(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TactileSurface(
                     containerColor = CreaseTheme.colors.paperElevated,
@@ -171,11 +182,12 @@ fun ReaderTopHudBar(
                     modifier = Modifier.weight(1f)
                 )
 
+                val sanctuaryLit = isSanctuaryEnabled && isSanctuaryActive
                 TactileSurface(
-                    containerColor = if (isBookmarked) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        CreaseTheme.colors.paperElevated
+                    containerColor = when {
+                        sanctuaryLit -> CreaseTheme.colors.periwinkleFormat.accent
+                        isSanctuaryEnabled -> CreaseTheme.colors.periwinkleFormat.container
+                        else -> CreaseTheme.colors.paperElevated
                     },
                     shape = CircleShape,
                     cornerRadius = 20.dp,
@@ -187,24 +199,67 @@ fun ReaderTopHudBar(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(CircleShape)
-                            .clickable(onClick = onToggleBookmark),
+                            .clickable(onClick = onToggleSanctuary),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (isBookmarked) {
+                            imageVector = if (sanctuaryLit || isSanctuaryEnabled) {
+                                Icons.Rounded.NightsStay
+                            } else {
+                                Icons.Outlined.NightsStay
+                            },
+                            contentDescription = if (sanctuaryLit) {
+                                "Reading Sanctuary active. Tap to disable."
+                            } else {
+                                "Toggle Reading Sanctuary DND"
+                            },
+                            tint = when {
+                                sanctuaryLit -> Color.White
+                                isSanctuaryEnabled -> CreaseTheme.colors.periwinkleFormat.onContainer
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                TactileSurface(
+                    containerColor = when {
+                        isRibbonOnCurrentPage -> CreaseColorTokens.RibbonRed
+                        isBookmarked -> MaterialTheme.colorScheme.primary
+                        else -> CreaseTheme.colors.paperElevated
+                    },
+                    shape = CircleShape,
+                    cornerRadius = 20.dp,
+                    shadowOffset = 2.dp,
+                    borderWidth = 1.5.dp,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = onToggleBookmark,
+                                onLongClick = onOpenBookmarksSheet
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isBookmarked || isRibbonOnCurrentPage) {
                                 Icons.Rounded.Bookmark
                             } else {
                                 Icons.Rounded.BookmarkBorder
                             },
-                            contentDescription = if (isBookmarked) {
-                                "Remove bookmark"
+                            contentDescription = if (isBookmarked || isRibbonOnCurrentPage) {
+                                "Remove bookmark. Long press for all bookmarks."
                             } else {
-                                "Bookmark page"
+                                "Bookmark page. Long press for all bookmarks."
                             },
-                            tint = if (isBookmarked) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
+                            tint = when {
+                                isRibbonOnCurrentPage -> Color.White
+                                isBookmarked -> MaterialTheme.colorScheme.onPrimary
+                                else -> MaterialTheme.colorScheme.onSurface
                             },
                             modifier = Modifier.size(20.dp)
                         )
@@ -247,7 +302,11 @@ fun ReaderBottomControlSheet(
     isSunsetScheduleActive: Boolean = false,
     onSetKelvinTemperature: (Int) -> Unit = {},
     onToggleBookOverride: () -> Unit = {},
-    onResetBookAppearanceOverride: () -> Unit = {}
+    onResetBookAppearanceOverride: () -> Unit = {},
+    bookmarkCount: Int = 0,
+    onOpenBookmarksSheet: () -> Unit = {},
+    onScrubStart: () -> Unit = {},
+    onScrubFinished: () -> Unit = {}
 ) {
     val swallowInteraction = remember { MutableInteractionSource() }
     val maxPageIndex = (pageCount - 1).coerceAtLeast(0)
@@ -324,8 +383,52 @@ fun ReaderBottomControlSheet(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
+
+                        Surface(
+                            shape = CircleShape,
+                            color = if (bookmarkCount > 0) {
+                                CreaseTheme.colors.heroApricot
+                            } else {
+                                CreaseTheme.colors.paperElevated
+                            },
+                            border = BorderStroke(1.dp, CreaseTheme.colors.tactileInk)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onOpenBookmarksSheet)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bookmarks,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (bookmarkCount > 0) {
+                                        "Bookmarks ($bookmarkCount)"
+                                    } else {
+                                        "Bookmarks"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
 
                     TactilePageScrubber(
@@ -334,6 +437,9 @@ fun ReaderBottomControlSheet(
                         fraction = displayFraction,
                         onScrubFractionChange = { newFraction ->
                             if (pageCount <= 0) return@TactilePageScrubber
+                            if (!isScrubbing) {
+                                onScrubStart()
+                            }
                             isScrubbing = true
                             scrubFraction = newFraction.coerceIn(0f, 1f)
                             val targetPage = if (maxPageIndex == 0) {
@@ -349,6 +455,7 @@ fun ReaderBottomControlSheet(
                         },
                         onScrubFinished = {
                             isScrubbing = false
+                            onScrubFinished()
                         }
                     )
                 }

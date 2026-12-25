@@ -46,6 +46,7 @@ import com.crease.reader.engine.tactile.PaperFoleyPlayer
 import com.crease.reader.engine.visual.craft.PaperGrainOverlay
 import com.crease.reader.engine.visual.craft.SpineShadowOverlay
 import com.crease.reader.ui.reader.ReaderInputLogic
+import com.crease.reader.ui.reader.ReaderJumpTarget
 import com.crease.reader.ui.reader.ReaderTapAction
 import com.crease.reader.ui.reader.VolumeKeyAction
 import kotlinx.coroutines.CancellationException
@@ -69,13 +70,14 @@ fun PagedBookCanvas(
     colorFilter: ColorFilter?,
     canvasBackgroundColor: Color,
     volumeKeyEvents: SharedFlow<VolumeKeyAction>,
-    jumpToPageEvents: SharedFlow<Int>,
+    jumpToPageEvents: SharedFlow<ReaderJumpTarget>,
     onRenderPage: suspend (pageIndex: Int, targetWidthPx: Int) -> Bitmap,
     onPageSettled: (pageIndex: Int, viewportWidthPx: Int, triggerTactile: Boolean, normalizedVelocity: Float) -> Unit,
     onToggleHud: () -> Unit,
     modifier: Modifier = Modifier,
     activeTheme: ReaderTheme = ReaderTheme.WARM_CREAM,
-    paperGrainOpacity: Float = 0.04f
+    paperGrainOpacity: Float = 0.04f,
+    onZoomChanged: (Boolean) -> Unit = {}
 ) {
     val isRtl = readingMode == ReadingMode.MANGA
     val pagerState = rememberPagerState(
@@ -106,6 +108,10 @@ fun PagedBookCanvas(
             }
     }
 
+    LaunchedEffect(zoomScale) {
+        onZoomChanged(ReaderInputLogic.isZoomed(zoomScale))
+    }
+
     // Notify ViewModel when page settles and viewport width is known
     LaunchedEffect(pagerState) {
         snapshotFlow {
@@ -130,11 +136,11 @@ fun PagedBookCanvas(
             }
     }
 
-    // Instant page jump from HUD scrubber
+    // Instant page jump from HUD scrubber / Quick-Peek / Bookmarks
     LaunchedEffect(jumpToPageEvents, pagerState) {
         jumpToPageEvents.collect { target ->
             val maxPage = (latestPageCount - 1).coerceAtLeast(0)
-            val clamped = target.coerceIn(0, maxPage)
+            val clamped = target.pageIndex.coerceIn(0, maxPage)
             if (clamped != pagerState.currentPage) {
                 zoomScale = ReaderInputLogic.MIN_ZOOM_SCALE
                 panOffset = Offset.Zero

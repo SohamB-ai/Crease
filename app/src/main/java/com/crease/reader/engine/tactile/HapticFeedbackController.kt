@@ -35,6 +35,19 @@ class HapticFeedbackController @Inject constructor(
         }
     }
 
+    /**
+     * Triggers a crisp tactile tick when a pull-down ribbon bookmark snaps on or off.
+     */
+    fun triggerRibbonTick(enabled: Boolean) {
+        if (!enabled) return
+        val activeVibrator = vibrator ?: return
+
+        runCatching {
+            if (!activeVibrator.hasVibrator()) return
+            activeVibrator.vibrate(createRibbonTickEffect(activeVibrator))
+        }
+    }
+
     @SuppressLint("InlinedApi")
     private fun createPageSettleEffect(activeVibrator: Vibrator): VibrationEffect {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -53,6 +66,24 @@ class HapticFeedbackController @Inject constructor(
         return VibrationEffect.createOneShot(FALLBACK_DURATION_MS, FALLBACK_AMPLITUDE)
     }
 
+    @SuppressLint("InlinedApi")
+    private fun createRibbonTickEffect(activeVibrator: Vibrator): VibrationEffect {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val supportsTick = runCatching {
+                activeVibrator.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_TICK
+                )
+            }.getOrDefault(false)
+
+            if (supportsTick) {
+                return VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, RIBBON_TICK_SCALE)
+                    .compose()
+            }
+        }
+        return VibrationEffect.createOneShot(RIBBON_FALLBACK_DURATION_MS, RIBBON_FALLBACK_AMPLITUDE)
+    }
+
     private fun resolveVibrator(appContext: Context): Vibrator? {
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -67,5 +98,8 @@ class HapticFeedbackController @Inject constructor(
         private const val LOW_TICK_SCALE = 0.5f
         private const val FALLBACK_DURATION_MS = 10L
         private const val FALLBACK_AMPLITUDE = 45
+        private const val RIBBON_TICK_SCALE = 0.72f
+        private const val RIBBON_FALLBACK_DURATION_MS = 14L
+        private const val RIBBON_FALLBACK_AMPLITUDE = 75
     }
 }

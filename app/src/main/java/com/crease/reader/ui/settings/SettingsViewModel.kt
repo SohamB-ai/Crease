@@ -7,10 +7,14 @@ import com.crease.reader.domain.model.OrientationLock
 import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderPreferences
 import com.crease.reader.domain.model.ReaderTheme
+import com.crease.reader.engine.tactile.DndSanctuaryManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -19,7 +23,8 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val preferencesDataStore: ReaderPreferencesDataStore
+    private val preferencesDataStore: ReaderPreferencesDataStore,
+    private val dndSanctuaryManager: DndSanctuaryManager
 ) : ViewModel() {
 
     val preferences: StateFlow<ReaderPreferences> = preferencesDataStore.preferences.stateIn(
@@ -27,6 +32,59 @@ class SettingsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = ReaderPreferences()
     )
+
+    private val _isDndAccessGranted = MutableStateFlow(dndSanctuaryManager.isPolicyAccessGranted())
+    val isDndAccessGranted: StateFlow<Boolean> = _isDndAccessGranted.asStateFlow()
+
+    private val _showDndPermissionDialog = MutableStateFlow(false)
+    val showDndPermissionDialog: StateFlow<Boolean> = _showDndPermissionDialog.asStateFlow()
+
+    private var pendingAutoDndEnable: Boolean = false
+
+    fun onSettingsResumed() {
+        val granted = dndSanctuaryManager.isPolicyAccessGranted()
+        _isDndAccessGranted.value = granted
+        if (pendingAutoDndEnable) {
+            pendingAutoDndEnable = false
+            if (granted) {
+                viewModelScope.launch {
+                    preferencesDataStore.setAutoDndSanctuary(true)
+                }
+            }
+        }
+    }
+
+    fun onSetAutoDndSanctuary(enabled: Boolean) {
+        if (!enabled) {
+            pendingAutoDndEnable = false
+            _showDndPermissionDialog.update { false }
+            viewModelScope.launch {
+                preferencesDataStore.setAutoDndSanctuary(false)
+            }
+            return
+        }
+
+        val granted = dndSanctuaryManager.isPolicyAccessGranted()
+        _isDndAccessGranted.value = granted
+        if (granted) {
+            pendingAutoDndEnable = false
+            viewModelScope.launch {
+                preferencesDataStore.setAutoDndSanctuary(true)
+            }
+        } else {
+            pendingAutoDndEnable = true
+            _showDndPermissionDialog.update { true }
+        }
+    }
+
+    fun onOpenDndSettingsTriggered() {
+        _showDndPermissionDialog.update { false }
+    }
+
+    fun onDismissDndPermissionDialog() {
+        pendingAutoDndEnable = false
+        _showDndPermissionDialog.update { false }
+    }
 
     fun onSelectGlobalTheme(theme: ReaderTheme) {
         viewModelScope.launch {

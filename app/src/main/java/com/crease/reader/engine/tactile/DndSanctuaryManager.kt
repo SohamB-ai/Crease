@@ -1,0 +1,144 @@
+package com.crease.reader.engine.tactile
+
+import android.app.NotificationManager
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Abstracts Android [NotificationManager] interruption-filter calls so [DndSanctuaryManager]
+ * remains unit-testable on JVM without Android framework mocks.
+ */
+interface DndPolicyGateway {
+    fun isPolicyAccessGranted(): Boolean
+    fun getCurrentInterruptionFilter(): Int
+    fun setInterruptionFilter(filter: Int)
+}
+
+/**
+ * Production [DndPolicyGateway] backed directly by Android [NotificationManager].
+ */
+@Singleton
+class AndroidDndPolicyGateway @Inject constructor(
+    @ApplicationContext private val context: Context
+) : DndPolicyGateway {
+
+    private val notificationManager: NotificationManager? by lazy {
+        runCatching { context.getSystemService(NotificationManager::class.java) }.getOrNull()
+    }
+
+    override fun isPolicyAccessGranted(): Boolean =
+        runCatching { notificationManager?.isNotificationPolicyAccessGranted == true }
+            .getOrDefault(false)
+
+    override fun getCurrentInterruptionFilter(): Int =
+        runCatching {
+            notificationManager?.currentInterruptionFilter
+                ?: NotificationManager.INTERRUPTION_FILTER_ALL
+        }.getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
+
+    override fun setInterruptionFilter(filter: Int) {
+        notificationManager?.setInterruptionFilter(filter)
+    }
+}
+
+/**
+ * Outcome of attempting to enter Reading Sanctuary DND mode.
+ */
+enum class SanctuaryEntryResult {
+    ACTIVE,
+    DISABLED,
+    PERMISSION_REQUIRED
+}
+
+/**
+ * Manages Reading Sanctuary (Auto-DND) using [NotificationManager] with zero background services.
+ *
+ * Saves the caller's prior interruption filter upon entering Reading Sanctuary, switches to
+ * [NotificationManager.INTERRUPTION_FILTER_PRIORITY], and restores the exact saved filter on
+ * pause or disposal (idempotently).
+ */
+@Singleton
+class DndSanctuaryManager @Inject constructor(
+    private val gateway: DndPolicyGateway
+) {
+    private val lock = Any()
+    private var savedInterruptionFilter: Int? = null
+    private var isSanctuaryApplied: Boolean = false
+
+    fun isPolicyAccessGranted(): Boolean = gateway.isPolicyAccessGranted()
+
+    fun isSanctuaryActive(): Boolean = synchronized(lock) { isSanctuaryApplied }
+
+    internal fun savedFilterOrNull(): Int? = synchronized(lock) { savedInterruptionFilter }
+
+    /**
+     * Activates Priority-only Do Not Disturb when [autoDndEnabled] is true and policy access
+     * is granted. If [autoDndEnabled] is false while sanctuary is active, restores the prior
+     * interruption filter immediately.
+     */
+    fun enterSanctuary(autoDndEnabled: Boolean): SanctuaryEntryResult = synchronized(lock) {
+        if (!autoDndEnabled) {
+            restoreLocked()
+            return@synchronized SanctuaryEntryResult.DISABLED
+        }
+        if (!gateway.isPolicyAccessGranted()) {
+            savedInterruptionFilter = null
+            isSanctuaryApplied = false
+            return@synchronized SanctuaryEntryResult.PERMISSION_REQUIRED
+        }
+        if (isSanctuaryApplied) {
+            return@synchronized SanctuaryEntryResult.ACTIVE
+        }
+
+        val priorFilter = runCatching { gateway.getCurrentInterruptionFilter() }
+            .getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
+
+        return@synchronized try {
+            savedInterruptionFilter = priorFilter
+            if (priorFilter != SANCTUARY_INTERRUPTION_FILTER) {
+                gateway.setInterruptionFilter(SANCTUARY_INTERRUPTION_FILTER)
+            }
+            isSanctuaryApplied = true
+            SanctuaryEntryResult.ACTIVE
+        } catch (_: SecurityException) {
+            savedInterruptionFilter = null
+            isSanctuaryApplied = false
+            SanctuaryEntryResult.PERMISSION_REQUIRED
+        } catch (_: Throwable) {
+            savedInterruptionFilter = null
+            isSanctuaryApplied = false
+            SanctuaryEntryResult.DISABLED
+        }
+    }
+
+    /**
+     * Restores the previously saved interruption filter if Reading Sanctuary is active.
+     * Safe and idempotent when invoked repeatedly from both `ON_PAUSE` and `onDispose`.
+     */
+    fun exitAndRestore(): Boolean = synchronized(lock) {
+        restoreLocked()
+    }
+
+    private fun restoreLocked(): Boolean {
+        if (!isSanctuaryApplied) {
+            savedInterruptionFilter = null
+            return false
+        }
+        val filterToRestore = savedInterruptionFilter
+        isSanctuaryApplied = false
+        savedInterruptionFilter = null
+
+        if (filterToRestore != null && gateway.isPolicyAccessGranted()) {
+            runCatching {
+                gateway.setInterruptionFilter(filterToRestore)
+            }
+        }
+        return true
+    }
+
+    companion object {
+        const val SANCTUARY_INTERRUPTION_FILTER: Int = NotificationManager.INTERRUPTION_FILTER_PRIORITY
+    }
+}

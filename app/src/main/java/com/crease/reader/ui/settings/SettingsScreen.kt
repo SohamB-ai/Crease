@@ -1,5 +1,7 @@
 package com.crease.reader.ui.settings
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,11 +56,15 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.crease.reader.domain.model.OrientationLock
 import com.crease.reader.domain.model.PageTurnStyle
@@ -65,6 +73,7 @@ import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.usecase.SunsetWarmthScheduler
 import com.crease.reader.engine.visual.BlueLightMatrixFactory
 import com.crease.reader.engine.visual.craft.PaperGrainSpec
+import com.crease.reader.ui.reader.overlays.DndPolicyPermissionDialog
 import com.crease.reader.ui.theme.CreaseColorTokens
 import com.crease.reader.ui.theme.CreaseTheme
 import com.crease.reader.ui.theme.TactileSurface
@@ -83,9 +92,29 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val isDndAccessGranted by viewModel.isDndAccessGranted.collectAsStateWithLifecycle()
+    val showDndPermissionDialog by viewModel.showDndPermissionDialog.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onSettingsResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            viewModel.onSettingsResumed()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     SettingsContent(
         preferences = preferences,
+        isDndAccessGranted = isDndAccessGranted,
         onNavigateBack = onNavigateBack,
         onSelectGlobalTheme = viewModel::onSelectGlobalTheme,
         onSetPageTurnStyle = viewModel::onSetPageTurnStyle,
@@ -94,6 +123,7 @@ fun SettingsScreen(
         onSetAutoSunsetWarmth = viewModel::onSetAutoSunsetWarmth,
         onSetSunsetStartHour = viewModel::onSetSunsetStartHour,
         onSetSunriseEndHour = viewModel::onSetSunriseEndHour,
+        onSetAutoDndSanctuary = viewModel::onSetAutoDndSanctuary,
         onSetKeepScreenOn = viewModel::onSetKeepScreenOn,
         onSetVolumeKeyNavigation = viewModel::onSetVolumeKeyNavigation,
         onSetOneHandedRightTapNext = viewModel::onSetOneHandedRightTapNext,
@@ -103,12 +133,28 @@ fun SettingsScreen(
         onSetOrientationLock = viewModel::onSetOrientationLock,
         modifier = modifier
     )
+
+    if (showDndPermissionDialog) {
+        DndPolicyPermissionDialog(
+            onOpenSystemSettings = {
+                viewModel.onOpenDndSettingsTriggered()
+                runCatching {
+                    val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }
+            },
+            onDismiss = viewModel::onDismissDndPermissionDialog
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsContent(
     preferences: ReaderPreferences,
+    isDndAccessGranted: Boolean,
     onNavigateBack: () -> Unit,
     onSelectGlobalTheme: (ReaderTheme) -> Unit,
     onSetPageTurnStyle: (PageTurnStyle) -> Unit,
@@ -117,6 +163,7 @@ private fun SettingsContent(
     onSetAutoSunsetWarmth: (Boolean) -> Unit,
     onSetSunsetStartHour: (Int) -> Unit,
     onSetSunriseEndHour: (Int) -> Unit,
+    onSetAutoDndSanctuary: (Boolean) -> Unit,
     onSetKeepScreenOn: (Boolean) -> Unit,
     onSetVolumeKeyNavigation: (Boolean) -> Unit,
     onSetOneHandedRightTapNext: (Boolean) -> Unit,
@@ -269,6 +316,50 @@ private fun SettingsContent(
                     preferences = preferences,
                     now = currentTime
                 )
+            }
+
+            SettingsSectionCard(title = "Reading Sanctuary") {
+                SettingsSwitchRow(
+                    title = "Auto Do Not Disturb",
+                    subtitle = "Automatically silence distractions inside the Reader and restore your prior DND setting on pause or exit.",
+                    checked = preferences.autoDndSanctuary,
+                    onCheckedChange = onSetAutoDndSanctuary
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isDndAccessGranted) {
+                        CreaseTheme.colors.manhwaFormat.container
+                    } else {
+                        CreaseTheme.colors.bookFormat.container
+                    },
+                    border = BorderStroke(1.dp, CreaseTheme.colors.tactileInk),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NightsStay,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isDndAccessGranted) {
+                                "Do Not Disturb access granted • Zero background services"
+                            } else {
+                                "DND policy access needed • Toggle on to grant in Settings"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
             }
 
             SettingsSectionCard(title = "Controls & Display") {

@@ -52,6 +52,7 @@ import com.crease.reader.engine.visual.curl.PageCurlCanvas
 import com.crease.reader.engine.visual.curl.PageCurlPhysics
 import com.crease.reader.engine.visual.curl.PageCurlState
 import com.crease.reader.ui.reader.ReaderInputLogic
+import com.crease.reader.ui.reader.ReaderJumpTarget
 import com.crease.reader.ui.reader.ReaderTapAction
 import com.crease.reader.ui.reader.VolumeKeyAction
 import kotlinx.coroutines.CancellationException
@@ -85,12 +86,13 @@ fun CurlPagedBookCanvas(
     colorFilter: ColorFilter?,
     canvasBackgroundColor: Color,
     volumeKeyEvents: SharedFlow<VolumeKeyAction>,
-    jumpToPageEvents: SharedFlow<Int>,
+    jumpToPageEvents: SharedFlow<ReaderJumpTarget>,
     onRenderPage: suspend (pageIndex: Int, targetWidthPx: Int, prefetchNeighbors: Boolean) -> Bitmap,
     onPageSettled: (pageIndex: Int, viewportWidthPx: Int, triggerTactile: Boolean, normalizedVelocity: Float) -> Unit,
     onToggleHud: () -> Unit,
     modifier: Modifier = Modifier,
-    activeKelvin: Int = BlueLightMatrixFactory.NEUTRAL_KELVIN
+    activeKelvin: Int = BlueLightMatrixFactory.NEUTRAL_KELVIN,
+    onZoomChanged: (Boolean) -> Unit = {}
 ) {
     val isRtl = readingMode == ReadingMode.MANGA
     val maxPage = (pageCount - 1).coerceAtLeast(0)
@@ -309,6 +311,10 @@ fun CurlPagedBookCanvas(
         panOffset = Offset.Zero
     }
 
+    LaunchedEffect(zoomScale) {
+        onZoomChanged(ReaderInputLogic.isZoomed(zoomScale))
+    }
+
     // Cancel active turn and reset zoom if viewport changes after initial layout
     LaunchedEffect(viewportSize) {
         if (viewportSize.width > 0 && viewportSize.height > 0) {
@@ -386,11 +392,11 @@ fun CurlPagedBookCanvas(
         }
     }
 
-    // Instant page jump from HUD scrubber (cancels any running curl without tactile feedback)
+    // Instant page jump from HUD scrubber / Quick-Peek / Bookmarks
     LaunchedEffect(jumpToPageEvents) {
         jumpToPageEvents.collect { target ->
             val clampedMax = (latestPageCount - 1).coerceAtLeast(0)
-            val clamped = target.coerceIn(0, clampedMax)
+            val clamped = target.pageIndex.coerceIn(0, clampedMax)
             val hadActiveCurl = activeTurnJob != null || isDraggingCurl || curlState.isActive
 
             activeTurnJob?.cancel()
@@ -504,6 +510,20 @@ fun CurlPagedBookCanvas(
                             val change = event.changes.firstOrNull { it.id == down.id }
                                 ?: event.changes.firstOrNull()
                                 ?: break
+
+                            if (change.isConsumed) {
+                                if (isDraggingCurl && latestCurlState != null && lockedDirection != null) {
+                                    isDraggingCurl = false
+                                    launchSpringFinish(
+                                        releaseState = latestCurlState,
+                                        direction = lockedDirection,
+                                        origin = origin,
+                                        velocityX = 0f,
+                                        forceCancel = true
+                                    )
+                                }
+                                return@awaitEachGesture
+                            }
 
                             if (!change.pressed) {
                                 if (isDraggingCurl && latestCurlState != null && lockedDirection != null) {
