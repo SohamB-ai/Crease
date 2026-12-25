@@ -62,6 +62,20 @@ interface BookDao {
         updatedAt: Long
     )
 
+    @Query(
+        """
+        UPDATE books
+        SET reading_mode = :readingMode,
+            updated_at = :updatedAt
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateReadingMode(
+        bookId: String,
+        readingMode: com.crease.reader.domain.model.ReadingMode,
+        updatedAt: Long
+    )
+
     @Query("DELETE FROM books WHERE id = :bookId")
     suspend fun deleteBookById(bookId: String)
 }

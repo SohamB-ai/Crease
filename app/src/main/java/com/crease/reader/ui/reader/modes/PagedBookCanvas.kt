@@ -1,0 +1,254 @@
+package com.crease.reader.ui.reader.modes
+
+import android.graphics.Bitmap
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.crease.reader.domain.model.ReadingMode
+import com.crease.reader.ui.reader.ReaderInputLogic
+import com.crease.reader.ui.reader.ReaderTapAction
+import com.crease.reader.ui.reader.VolumeKeyAction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+
+/**
+ * Paged reader supporting both [ReadingMode.BOOK] (LTR) and [ReadingMode.MANGA] (RTL via
+ * `reverseLayout = true` on [HorizontalPager] while keeping UI overlays standard LTR).
+ */
+@Composable
+fun PagedBookCanvas(
+    pageCount: Int,
+    initialPage: Int,
+    readingMode: ReadingMode,
+    autoCropEnabled: Boolean,
+    oneHandedRightTapNext: Boolean,
+    volumeKeyEvents: SharedFlow<VolumeKeyAction>,
+    onRenderPage: suspend (pageIndex: Int, targetWidthPx: Int) -> Bitmap,
+    onPageSettled: (pageIndex: Int, viewportWidthPx: Int) -> Unit,
+    onToggleHud: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isRtl = readingMode == ReadingMode.MANGA
+    val pagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0)),
+        pageCount = { pageCount }
+    )
+
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var zoomScale by remember { mutableFloatStateOf(ReaderInputLogic.MIN_ZOOM_SCALE) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+
+    val coroutineScope = rememberCoroutineScope()
+    val latestOneHanded by rememberUpdatedState(oneHandedRightTapNext)
+    val latestMode by rememberUpdatedState(readingMode)
+    val latestPageCount by rememberUpdatedState(pageCount)
+
+    // Reset zoom when navigating to a different page
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect {
+                zoomScale = ReaderInputLogic.MIN_ZOOM_SCALE
+                panOffset = Offset.Zero
+            }
+    }
+
+    // Notify ViewModel when page settles and viewport width is known
+    LaunchedEffect(pagerState, viewportSize.width, readingMode, autoCropEnabled) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                if (viewportSize.width > 0) {
+                    onPageSettled(settled, viewportSize.width.coerceIn(480, 2160))
+                }
+            }
+    }
+
+    // Hardware volume-key navigation
+    LaunchedEffect(volumeKeyEvents, pagerState) {
+        volumeKeyEvents.collect { action ->
+            val target = when (action) {
+                VolumeKeyAction.NEXT -> (pagerState.currentPage + 1).coerceAtMost(latestPageCount - 1)
+                VolumeKeyAction.PREVIOUS -> (pagerState.currentPage - 1).coerceAtLeast(0)
+            }
+            if (target != pagerState.currentPage) {
+                zoomScale = ReaderInputLogic.MIN_ZOOM_SCALE
+                panOffset = Offset.Zero
+                pagerState.animateScrollToPage(target)
+            }
+        }
+    }
+
+    val flingBehavior = PagerDefaults.flingBehavior(
+        state = pagerState,
+        snapAnimationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        )
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.White)
+            .onSizeChanged { viewportSize = it }
+            .readerTapAndDoubleTap(
+                mode = readingMode,
+                oneHandedRightTapNext = oneHandedRightTapNext,
+                viewportSizeProvider = { viewportSize },
+                currentScaleProvider = { zoomScale },
+                onUpdateTransform = { newScale, newOffset ->
+                    zoomScale = newScale
+                    panOffset = newOffset
+                },
+                onTapZone = { tapX, width ->
+                    val zone = ReaderInputLogic.resolveTapZone(tapX, width)
+                    when (ReaderInputLogic.resolveTapAction(zone, latestMode, latestOneHanded)) {
+                        ReaderTapAction.TOGGLE_HUD -> onToggleHud()
+                        ReaderTapAction.NEXT_PAGE -> {
+                            val next = (pagerState.currentPage + 1).coerceAtMost(latestPageCount - 1)
+                            if (next != pagerState.currentPage) {
+                                coroutineScope.launch { pagerState.animateScrollToPage(next) }
+                            }
+                        }
+                        ReaderTapAction.PREVIOUS_PAGE -> {
+                            val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
+                            if (prev != pagerState.currentPage) {
+                                coroutineScope.launch { pagerState.animateScrollToPage(prev) }
+                            }
+                        }
+                        ReaderTapAction.SCROLL_DOWN,
+                        ReaderTapAction.SCROLL_UP -> Unit
+                    }
+                }
+            )
+            .readerPinchAndZoomPan(
+                viewportSizeProvider = { viewportSize },
+                currentScaleProvider = { zoomScale },
+                currentOffsetProvider = { panOffset },
+                onUpdateTransform = { newScale, newOffset ->
+                    zoomScale = newScale
+                    panOffset = newOffset
+                }
+            )
+    ) {
+        // Keep HorizontalPager layout direction predictable while flipping RTL via reverseLayout
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            HorizontalPager(
+                state = pagerState,
+                reverseLayout = isRtl,
+                userScrollEnabled = !ReaderInputLogic.isZoomed(zoomScale),
+                beyondViewportPageCount = 1,
+                flingBehavior = flingBehavior,
+                key = { it },
+                modifier = Modifier.fillMaxSize()
+            ) { pageIndex ->
+                val isCurrentPage = pagerState.currentPage == pageIndex
+                val targetWidth = viewportSize.width.coerceIn(720, 2160)
+
+                val pageRenderState by produceState<PageLoadResult>(
+                    initialValue = PageLoadResult.Loading,
+                    key1 = pageIndex,
+                    key2 = targetWidth,
+                    key3 = autoCropEnabled
+                ) {
+                    value = try {
+                        val bmp = onRenderPage(pageIndex, targetWidth)
+                        PageLoadResult.Ready(bmp)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        PageLoadResult.Failed(error.localizedMessage ?: "Page render failed")
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.White)
+                        .graphicsLayer {
+                            if (isCurrentPage) {
+                                scaleX = zoomScale
+                                scaleY = zoomScale
+                                translationX = panOffset.x
+                                translationY = panOffset.y
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (val result = pageRenderState) {
+                        is PageLoadResult.Loading -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                strokeWidth = 2.5.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        is PageLoadResult.Failed -> {
+                            Text(
+                                text = result.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(24.dp)
+                            )
+                        }
+
+                        is PageLoadResult.Ready -> {
+                            val imageBitmap = remember(result.bitmap) { result.bitmap.asImageBitmap() }
+                            Image(
+                                bitmap = imageBitmap,
+                                contentDescription = "Page ${pageIndex + 1} of $pageCount",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private sealed interface PageLoadResult {
+    data object Loading : PageLoadResult
+    data class Ready(val bitmap: Bitmap) : PageLoadResult
+    data class Failed(val message: String) : PageLoadResult
+}

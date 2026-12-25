@@ -137,6 +137,33 @@ class BookRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun updateReadingProgress(
+        bookId: String,
+        currentPage: Int,
+        verticalScrollOffset: Float
+    ) {
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            bookDao.updateProgress(
+                bookId = bookId,
+                currentPage = currentPage.coerceAtLeast(0),
+                verticalScrollOffset = verticalScrollOffset.coerceIn(0f, 1f),
+                lastReadAt = now,
+                updatedAt = now
+            )
+        }
+    }
+
+    override suspend fun updateReadingMode(bookId: String, readingMode: ReadingMode) {
+        withContext(Dispatchers.IO) {
+            bookDao.updateReadingMode(
+                bookId = bookId,
+                readingMode = readingMode,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+    }
+
     override suspend fun deleteBook(bookId: String) {
         withContext(Dispatchers.IO) {
             val existing = bookDao.getBookById(bookId)

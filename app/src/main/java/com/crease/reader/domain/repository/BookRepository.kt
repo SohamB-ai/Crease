@@ -22,5 +22,11 @@ interface BookRepository {
     ): Book
 
     suspend fun discardPendingImport(candidate: ImportCandidate)
+    suspend fun updateReadingProgress(
+        bookId: String,
+        currentPage: Int,
+        verticalScrollOffset: Float
+    )
+    suspend fun updateReadingMode(bookId: String, readingMode: ReadingMode)
     suspend fun deleteBook(bookId: String)
 }
