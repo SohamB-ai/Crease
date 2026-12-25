@@ -28,5 +28,12 @@ interface BookRepository {
         verticalScrollOffset: Float
     )
     suspend fun updateReadingMode(bookId: String, readingMode: ReadingMode)
+    suspend fun updateAutoCropEnabled(bookId: String, enabled: Boolean)
+    fun observeBookmarkedPages(bookId: String): Flow<Set<Int>>
+    suspend fun toggleBookmark(
+        bookId: String,
+        pageNumber: Int,
+        scrollOffset: Float = 0f
+    )
     suspend fun deleteBook(bookId: String)
 }

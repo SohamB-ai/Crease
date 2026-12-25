@@ -36,6 +36,8 @@ object CreaseColorTokens {
     val MangaBgLight = Color(0xFFFFE3EB)
     val ManhwaMint = Color(0xFF1FC28B)
     val ManhwaBgLight = Color(0xFFDCF8EE)
+    val PeriwinkleAccent = Color(0xFF6C63FF)
+    val PeriwinkleBgLight = Color(0xFFEAE8FF)
 
     val EditorialError = Color(0xFFB83A2E)
     val EditorialErrorContainer = Color(0xFFFADCD9)
@@ -65,6 +67,8 @@ object CreaseColorTokens {
     val MangaBgDark = Color(0xFF3D1E29)
     val ManhwaMintDark = Color(0xFF2FD49D)
     val ManhwaBgDark = Color(0xFF17362B)
+    val PeriwinkleAccentDark = Color(0xFF8B84FF)
+    val PeriwinkleBgDark = Color(0xFF262340)
 
     val NightError = Color(0xFFE57B70)
     val NightErrorContainer = Color(0xFF5C241E)
@@ -93,7 +97,8 @@ data class CreaseExtendedColors(
     val ribbonRed: Color,
     val bookFormat: FormatColorPair,
     val mangaFormat: FormatColorPair,
-    val manhwaFormat: FormatColorPair
+    val manhwaFormat: FormatColorPair,
+    val periwinkleFormat: FormatColorPair
 ) {
     fun formatColors(mode: ReadingMode): FormatColorPair = when (mode) {
         ReadingMode.BOOK -> bookFormat
@@ -126,6 +131,11 @@ val LightCreaseExtendedColors = CreaseExtendedColors(
         accent = CreaseColorTokens.ManhwaMint,
         container = CreaseColorTokens.ManhwaBgLight,
         onContainer = CreaseColorTokens.InkCharcoal
+    ),
+    periwinkleFormat = FormatColorPair(
+        accent = CreaseColorTokens.PeriwinkleAccent,
+        container = CreaseColorTokens.PeriwinkleBgLight,
+        onContainer = CreaseColorTokens.InkCharcoal
     )
 )
 
@@ -152,6 +162,11 @@ val DarkCreaseExtendedColors = CreaseExtendedColors(
     manhwaFormat = FormatColorPair(
         accent = CreaseColorTokens.ManhwaMintDark,
         container = CreaseColorTokens.ManhwaBgDark,
+        onContainer = CreaseColorTokens.NightInk
+    ),
+    periwinkleFormat = FormatColorPair(
+        accent = CreaseColorTokens.PeriwinkleAccentDark,
+        container = CreaseColorTokens.PeriwinkleBgDark,
         onContainer = CreaseColorTokens.NightInk
     )
 )

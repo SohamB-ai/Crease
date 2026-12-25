@@ -3,6 +3,8 @@ package com.crease.reader.data.repository
 import android.net.Uri
 import com.crease.reader.data.local.db.BookDao
 import com.crease.reader.data.local.db.BookEntity
+import com.crease.reader.data.local.db.BookmarkDao
+import com.crease.reader.data.local.db.BookmarkEntity
 import com.crease.reader.data.local.storage.CoverCacheManager
 import com.crease.reader.data.local.storage.PartialFileHasher
 import com.crease.reader.data.local.storage.SafPermissionManager
@@ -27,6 +29,7 @@ import javax.inject.Singleton
 @Singleton
 class BookRepositoryImpl @Inject constructor(
     private val bookDao: BookDao,
+    private val bookmarkDao: BookmarkDao,
     private val safPermissionManager: SafPermissionManager,
     private val partialFileHasher: PartialFileHasher,
     private val coverCacheManager: CoverCacheManager,
@@ -161,6 +164,46 @@ class BookRepositoryImpl @Inject constructor(
                 readingMode = readingMode,
                 updatedAt = System.currentTimeMillis()
             )
+        }
+    }
+
+    override suspend fun updateAutoCropEnabled(bookId: String, enabled: Boolean) {
+        withContext(Dispatchers.IO) {
+            bookDao.updateAutoCropEnabled(
+                bookId = bookId,
+                enabled = enabled,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+    }
+
+    override fun observeBookmarkedPages(bookId: String): Flow<Set<Int>> =
+        bookmarkDao.observeBookmarksForBook(bookId)
+            .map { bookmarks -> bookmarks.map { it.pageNumber }.toSet() }
+
+    override suspend fun toggleBookmark(
+        bookId: String,
+        pageNumber: Int,
+        scrollOffset: Float
+    ) {
+        withContext(Dispatchers.IO) {
+            val safePage = pageNumber.coerceAtLeast(0)
+            val existing = bookmarkDao.findBookmarkForPage(bookId, safePage)
+            if (existing != null) {
+                bookmarkDao.deleteBookmarksForPage(bookId, safePage)
+            } else {
+                bookmarkDao.upsertBookmark(
+                    BookmarkEntity(
+                        id = UUID.randomUUID().toString(),
+                        bookId = bookId,
+                        pageNumber = safePage,
+                        scrollOffset = scrollOffset.coerceIn(0f, 1f),
+                        label = null,
+                        isRibbon = false,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+            }
         }
     }
 

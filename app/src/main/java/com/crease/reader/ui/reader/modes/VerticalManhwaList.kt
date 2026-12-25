@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -63,7 +65,10 @@ fun VerticalManhwaList(
     initialVerticalScrollOffset: Float,
     initialPageAspectRatio: Float?,
     autoCropEnabled: Boolean,
+    colorFilter: ColorFilter?,
+    canvasBackgroundColor: Color,
     volumeKeyEvents: SharedFlow<VolumeKeyAction>,
+    jumpToPageEvents: SharedFlow<Int>,
     getCachedAspectRatio: (Int) -> Float?,
     onLoadAspectRatio: suspend (Int) -> Float,
     onRenderManhwaPage: suspend (pageIndex: Int, targetWidthPx: Int) -> Bitmap,
@@ -94,6 +99,7 @@ fun VerticalManhwaList(
     var zoomScale by remember { mutableFloatStateOf(ReaderInputLogic.MIN_ZOOM_SCALE) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     val coroutineScope = rememberCoroutineScope()
+    val latestPageCount by rememberUpdatedState(pageCount)
 
     // Persist exact index + normalized offset ratio within the top visible item
     LaunchedEffect(listState) {
@@ -127,10 +133,21 @@ fun VerticalManhwaList(
         }
     }
 
+    // Instant strip jump from HUD scrubber
+    LaunchedEffect(jumpToPageEvents, listState) {
+        jumpToPageEvents.collect { target ->
+            val maxIndex = (latestPageCount - 1).coerceAtLeast(0)
+            val clamped = target.coerceIn(0, maxIndex)
+            zoomScale = ReaderInputLogic.MIN_ZOOM_SCALE
+            panOffset = Offset.Zero
+            listState.scrollToItem(clamped, 0)
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(canvasBackgroundColor)
             .clipToBounds()
             .onSizeChanged { viewportSize = it }
             .readerTapAndDoubleTap(
@@ -197,6 +214,8 @@ fun VerticalManhwaList(
                     pageIndex = pageIndex,
                     targetWidthPx = targetWidth,
                     autoCropEnabled = autoCropEnabled,
+                    colorFilter = colorFilter,
+                    canvasBackgroundColor = canvasBackgroundColor,
                     initialAspectRatio = getCachedAspectRatio(pageIndex) ?: DEFAULT_MANHWA_ASPECT_RATIO,
                     onLoadAspectRatio = onLoadAspectRatio,
                     onRenderManhwaPage = onRenderManhwaPage
@@ -211,6 +230,8 @@ private fun ManhwaStripPageItem(
     pageIndex: Int,
     targetWidthPx: Int,
     autoCropEnabled: Boolean,
+    colorFilter: ColorFilter?,
+    canvasBackgroundColor: Color,
     initialAspectRatio: Float,
     onLoadAspectRatio: suspend (Int) -> Float,
     onRenderManhwaPage: suspend (pageIndex: Int, targetWidthPx: Int) -> Bitmap
@@ -248,7 +269,7 @@ private fun ManhwaStripPageItem(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(displayAspectRatio)
-            .background(Color.White),
+            .background(canvasBackgroundColor),
         contentAlignment = Alignment.Center
     ) {
         if (currentBitmap != null) {
@@ -257,6 +278,7 @@ private fun ManhwaStripPageItem(
                 bitmap = imageBitmap,
                 contentDescription = "Manhwa page ${pageIndex + 1}",
                 contentScale = ContentScale.FillBounds,
+                colorFilter = colorFilter,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

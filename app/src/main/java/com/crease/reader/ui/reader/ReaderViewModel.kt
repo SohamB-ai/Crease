@@ -11,8 +11,11 @@ import com.crease.reader.domain.engine.DocumentEngine
 import com.crease.reader.domain.engine.PageRenderRequest
 import com.crease.reader.domain.model.Book
 import com.crease.reader.domain.model.ReaderPreferences
+import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.domain.repository.BookRepository
+import com.crease.reader.engine.tactile.HapticFeedbackController
+import com.crease.reader.engine.tactile.PaperFoleyPlayer
 import com.crease.reader.ui.navigation.CreaseDestination
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -22,8 +25,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -44,10 +50,14 @@ data class ReaderUiState(
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val preferences: ReaderPreferences = ReaderPreferences(),
-    val autoCropEnabled: Boolean = true
+    val autoCropEnabled: Boolean = true,
+    val bookmarkedPages: Set<Int> = emptySet()
 ) {
     val activeReadingMode: ReadingMode
         get() = book?.readingMode ?: ReadingMode.BOOK
+
+    val isCurrentPageBookmarked: Boolean
+        get() = currentPage in bookmarkedPages
 
     val progressFraction: Float
         get() = when {
@@ -67,6 +77,8 @@ class ReaderViewModel @Inject constructor(
     private val bookRepository: BookRepository,
     private val documentEngine: DocumentEngine,
     private val preferencesDataStore: ReaderPreferencesDataStore,
+    private val paperFoleyPlayer: PaperFoleyPlayer,
+    private val hapticFeedbackController: HapticFeedbackController,
     val volumeKeyController: VolumeKeyController
 ) : ViewModel() {
 
@@ -74,6 +86,9 @@ class ReaderViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
+
+    private val _jumpToPageEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
+    val jumpToPageEvents: SharedFlow<Int> = _jumpToPageEvents.asSharedFlow()
 
     private val aspectRatioCache = ConcurrentHashMap<Int, Float>()
     private val progressTracker = ProgressPersistenceTracker { snapshot ->
@@ -91,12 +106,21 @@ class ReaderViewModel @Inject constructor(
     init {
         observePreferences()
         observeBook()
+        observeBookmarks()
     }
 
     private fun observePreferences() {
         viewModelScope.launch {
             preferencesDataStore.preferences.collect { prefs ->
                 _uiState.update { it.copy(preferences = prefs) }
+            }
+        }
+    }
+
+    private fun observeBookmarks() {
+        viewModelScope.launch {
+            bookRepository.observeBookmarkedPages(route.bookId).collect { pages ->
+                _uiState.update { it.copy(bookmarkedPages = pages) }
             }
         }
     }
@@ -233,7 +257,8 @@ class ReaderViewModel @Inject constructor(
     fun onPageSettled(
         pageIndex: Int,
         prefetchWidthPx: Int,
-        bitmapConfig: Bitmap.Config
+        bitmapConfig: Bitmap.Config,
+        triggerTactile: Boolean = false
     ) {
         val state = _uiState.value
         val activeBook = state.book ?: return
@@ -244,6 +269,16 @@ class ReaderViewModel @Inject constructor(
             it.copy(
                 currentPage = clampedPage,
                 verticalScrollOffset = 0f
+            )
+        }
+
+        if (triggerTactile) {
+            paperFoleyPlayer.playPageTurn(
+                enabled = state.preferences.pageTurnSoundEnabled,
+                volume = state.preferences.pageTurnSoundVolume
+            )
+            hapticFeedbackController.triggerPageSettle(
+                enabled = state.preferences.hapticsEnabled
             )
         }
 
@@ -290,6 +325,102 @@ class ReaderViewModel @Inject constructor(
 
     fun onToggleHud() {
         _uiState.update { it.copy(isHudVisible = !it.isHudVisible) }
+    }
+
+    fun onHideHud() {
+        _uiState.update { it.copy(isHudVisible = false) }
+    }
+
+    fun onScrubToPage(pageIndex: Int) {
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        if (state.pageCount <= 0) return
+
+        val clampedPage = pageIndex.coerceIn(0, state.pageCount - 1)
+        _uiState.update {
+            it.copy(
+                currentPage = clampedPage,
+                verticalScrollOffset = 0f
+            )
+        }
+        _jumpToPageEvents.tryEmit(clampedPage)
+
+        if (progressTracker.stage(activeBook.id, clampedPage, 0f)) {
+            scheduleDebouncedSave()
+        }
+    }
+
+    fun onSelectTheme(theme: ReaderTheme) {
+        _uiState.update {
+            it.copy(preferences = it.preferences.copy(globalTheme = theme))
+        }
+        viewModelScope.launch {
+            preferencesDataStore.setGlobalTheme(theme)
+        }
+    }
+
+    fun onToggleBookmark() {
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        if (state.pageCount <= 0) return
+
+        val page = state.currentPage.coerceIn(0, state.pageCount - 1)
+        val offset = if (state.activeReadingMode == ReadingMode.MANHWA) {
+            state.verticalScrollOffset
+        } else {
+            0f
+        }
+        viewModelScope.launch {
+            bookRepository.toggleBookmark(
+                bookId = activeBook.id,
+                pageNumber = page,
+                scrollOffset = offset
+            )
+        }
+    }
+
+    fun onToggleAutoCrop() {
+        val state = _uiState.value
+        val activeBook = state.book ?: return
+        val nextEnabled = !state.autoCropEnabled
+        _uiState.update {
+            it.copy(
+                autoCropEnabled = nextEnabled,
+                book = activeBook.copy(isAutoCropEnabled = nextEnabled)
+            )
+        }
+        viewModelScope.launch(NonCancellable) {
+            bookRepository.updateAutoCropEnabled(activeBook.id, nextEnabled)
+        }
+    }
+
+    fun onToggleSound() {
+        val nextEnabled = !_uiState.value.preferences.pageTurnSoundEnabled
+        _uiState.update {
+            it.copy(preferences = it.preferences.copy(pageTurnSoundEnabled = nextEnabled))
+        }
+        viewModelScope.launch {
+            preferencesDataStore.setPageTurnSoundEnabled(nextEnabled)
+        }
+    }
+
+    fun onToggleHaptics() {
+        val nextEnabled = !_uiState.value.preferences.hapticsEnabled
+        _uiState.update {
+            it.copy(preferences = it.preferences.copy(hapticsEnabled = nextEnabled))
+        }
+        viewModelScope.launch {
+            preferencesDataStore.setHapticsEnabled(nextEnabled)
+        }
+    }
+
+    fun onCycleMode() {
+        val nextMode = when (_uiState.value.activeReadingMode) {
+            ReadingMode.BOOK -> ReadingMode.MANGA
+            ReadingMode.MANGA -> ReadingMode.MANHWA
+            ReadingMode.MANHWA -> ReadingMode.BOOK
+        }
+        onSwitchReadingMode(nextMode)
     }
 
     fun onSwitchReadingMode(newMode: ReadingMode) {

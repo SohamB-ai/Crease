@@ -76,6 +76,20 @@ interface BookDao {
         updatedAt: Long
     )
 
+    @Query(
+        """
+        UPDATE books
+        SET is_auto_crop_enabled = :enabled,
+            updated_at = :updatedAt
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateAutoCropEnabled(
+        bookId: String,
+        enabled: Boolean,
+        updatedAt: Long
+    )
+
     @Query("DELETE FROM books WHERE id = :bookId")
     suspend fun deleteBookById(bookId: String)
 }

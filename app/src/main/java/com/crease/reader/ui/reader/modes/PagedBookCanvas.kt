@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -46,6 +47,8 @@ import com.crease.reader.ui.reader.VolumeKeyAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /**
@@ -59,9 +62,12 @@ fun PagedBookCanvas(
     readingMode: ReadingMode,
     autoCropEnabled: Boolean,
     oneHandedRightTapNext: Boolean,
+    colorFilter: ColorFilter?,
+    canvasBackgroundColor: Color,
     volumeKeyEvents: SharedFlow<VolumeKeyAction>,
+    jumpToPageEvents: SharedFlow<Int>,
     onRenderPage: suspend (pageIndex: Int, targetWidthPx: Int) -> Bitmap,
-    onPageSettled: (pageIndex: Int, viewportWidthPx: Int) -> Unit,
+    onPageSettled: (pageIndex: Int, viewportWidthPx: Int, triggerTactile: Boolean) -> Unit,
     onToggleHud: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -79,6 +85,10 @@ fun PagedBookCanvas(
     val latestOneHanded by rememberUpdatedState(oneHandedRightTapNext)
     val latestMode by rememberUpdatedState(readingMode)
     val latestPageCount by rememberUpdatedState(pageCount)
+    val latestOnPageSettled by rememberUpdatedState(onPageSettled)
+
+    var hasSettledOnce by remember(pagerState) { mutableStateOf(false) }
+    var suppressedJumpPage by remember(pagerState) { mutableStateOf<Int?>(null) }
 
     // Reset zoom when navigating to a different page
     LaunchedEffect(pagerState) {
@@ -91,14 +101,36 @@ fun PagedBookCanvas(
     }
 
     // Notify ViewModel when page settles and viewport width is known
-    LaunchedEffect(pagerState, viewportSize.width, readingMode, autoCropEnabled) {
-        snapshotFlow { pagerState.settledPage }
-            .distinctUntilChanged()
-            .collect { settled ->
-                if (viewportSize.width > 0) {
-                    onPageSettled(settled, viewportSize.width.coerceIn(480, 2160))
+    LaunchedEffect(pagerState) {
+        snapshotFlow {
+            val width = viewportSize.width
+            if (width > 0) pagerState.settledPage to width else null
+        }
+            .filterNotNull()
+            .distinctUntilChangedBy { it.first }
+            .collect { (settled, width) ->
+                val isJump = suppressedJumpPage == settled
+                if (isJump) {
+                    suppressedJumpPage = null
                 }
+                val triggerTactile = hasSettledOnce && !isJump
+                hasSettledOnce = true
+                latestOnPageSettled(settled, width.coerceIn(480, 2160), triggerTactile)
             }
+    }
+
+    // Instant page jump from HUD scrubber
+    LaunchedEffect(jumpToPageEvents, pagerState) {
+        jumpToPageEvents.collect { target ->
+            val maxPage = (latestPageCount - 1).coerceAtLeast(0)
+            val clamped = target.coerceIn(0, maxPage)
+            if (clamped != pagerState.currentPage) {
+                zoomScale = ReaderInputLogic.MIN_ZOOM_SCALE
+                panOffset = Offset.Zero
+                suppressedJumpPage = clamped
+                pagerState.scrollToPage(clamped)
+            }
+        }
     }
 
     // Hardware volume-key navigation
@@ -127,7 +159,7 @@ fun PagedBookCanvas(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(canvasBackgroundColor)
             .onSizeChanged { viewportSize = it }
             .readerTapAndDoubleTap(
                 mode = readingMode,
@@ -202,7 +234,7 @@ fun PagedBookCanvas(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.White)
+                        .background(canvasBackgroundColor)
                         .graphicsLayer {
                             if (isCurrentPage) {
                                 scaleX = zoomScale
@@ -237,6 +269,7 @@ fun PagedBookCanvas(
                                 bitmap = imageBitmap,
                                 contentDescription = "Page ${pageIndex + 1} of $pageCount",
                                 contentScale = ContentScale.Fit,
+                                colorFilter = colorFilter,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
