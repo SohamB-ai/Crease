@@ -11,7 +11,6 @@ import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.FileInputStream
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.util.zip.Deflater
 import java.util.zip.Inflater

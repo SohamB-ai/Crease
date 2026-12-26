@@ -1,7 +1,6 @@
 package com.crease.reader.engine.visual.curl
 
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.max

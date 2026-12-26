@@ -89,7 +89,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
@@ -102,6 +101,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -206,6 +206,7 @@ internal fun BookshelfContent(
     onOpenSettings: () -> Unit,
     onOpenBook: (String) -> Unit,
     onLaunchDocumentPicker: () -> Unit,
+    modifier: Modifier = Modifier,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     onToggleTheme: () -> Unit = {},
     onOpenGuide: () -> Unit = {},
@@ -232,8 +233,7 @@ internal fun BookshelfContent(
     onDismissBookManagement: () -> Unit = {},
     onChangeBookMode: (String, ReadingMode) -> Unit = { _, _ -> },
     onRenameBook: (String, String) -> Unit = { _, _ -> },
-    onRemoveBook: (Book) -> Unit = {},
-    modifier: Modifier = Modifier
+    onRemoveBook: (Book) -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val isPopulated = uiState.isLibraryLoaded && uiState.allBooks.isNotEmpty()
@@ -468,7 +468,7 @@ private fun AppThemeToggleSwitch(
                 color = thumbColor,
                 border = BorderStroke(1.2.dp, CreaseTheme.colors.tactileInk),
                 modifier = Modifier
-                    .offset(x = thumbOffset)
+                    .offset { IntOffset(thumbOffset.roundToPx(), 0) }
                     .size(26.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -1391,9 +1391,9 @@ private fun ImportingStatusBanner(
 @Composable
 private fun EmptyBookshelfState(
     onImportClick: () -> Unit,
+    modifier: Modifier = Modifier,
     onImportFolderClick: () -> Unit = {},
-    onOpenGuideClick: () -> Unit = {},
-    modifier: Modifier = Modifier
+    onOpenGuideClick: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
