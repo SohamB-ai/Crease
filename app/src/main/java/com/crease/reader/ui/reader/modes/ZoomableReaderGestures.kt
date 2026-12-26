@@ -13,6 +13,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.unit.IntSize
 import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.ui.reader.ReaderInputLogic
+import com.crease.reader.ui.reader.TapZone
 import kotlin.math.abs
 
 /**
@@ -30,7 +31,14 @@ fun Modifier.readerTapAndDoubleTap(
     detectTapGestures(
         onTap = { tapOffset ->
             val size = viewportSizeProvider()
-            onTapZone(tapOffset.x, size.width.toFloat())
+            val width = size.width.toFloat()
+            if (ReaderInputLogic.isZoomed(currentScaleProvider())) {
+                if (ReaderInputLogic.resolveTapZone(tapOffset.x, width) == TapZone.CENTER) {
+                    onTapZone(tapOffset.x, width)
+                }
+            } else {
+                onTapZone(tapOffset.x, width)
+            }
         },
         onDoubleTap = { tapOffset ->
             val currentScale = currentScaleProvider()

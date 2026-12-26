@@ -16,17 +16,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,18 +43,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,7 +73,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,6 +103,7 @@ import com.crease.reader.data.local.storage.FileFormatDetector
 import com.crease.reader.domain.model.Book
 import com.crease.reader.domain.model.BookCollection
 import com.crease.reader.domain.model.FileFormat
+import com.crease.reader.domain.model.LibrarySortOrder
 import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.ui.theme.CreaseTheme
 import com.crease.reader.ui.theme.TactileSurface
@@ -142,6 +157,8 @@ fun BookshelfScreen(
         onLaunchFolderImport = {
             folderTreeLauncher.launch(null)
         },
+        onSyncWatchedFolders = viewModel::onSyncWatchedFolders,
+        onSelectSortOrder = viewModel::onSelectSortOrder,
         onSelectFilter = viewModel::onSelectFilter,
         onSelectCollection = viewModel::onSelectCollection,
         onOpenManageShelves = viewModel::onOpenManageShelves,
@@ -173,6 +190,8 @@ internal fun BookshelfContent(
     onOpenBook: (String) -> Unit,
     onLaunchDocumentPicker: () -> Unit,
     onLaunchFolderImport: () -> Unit = {},
+    onSyncWatchedFolders: () -> Unit = {},
+    onSelectSortOrder: (LibrarySortOrder) -> Unit = {},
     onSelectFilter: (BookshelfFilter) -> Unit,
     onSelectCollection: (String) -> Unit = {},
     onOpenManageShelves: () -> Unit = {},
@@ -211,7 +230,9 @@ internal fun BookshelfContent(
         topBar = {
             CreaseMasthead(
                 showSearchButton = isPopulated,
+                showSyncFoldersButton = uiState.watchedFolderCount > 0,
                 onImportFolderClick = onLaunchFolderImport,
+                onSyncFoldersClick = onSyncWatchedFolders,
                 onToggleSearch = onToggleSearch,
                 onOpenSettings = onOpenSettings
             )
@@ -239,6 +260,7 @@ internal fun BookshelfContent(
                     onOpenBook = onOpenBook,
                     onManageBook = onManageBook,
                     onSelectFilter = onSelectFilter,
+                    onSelectSortOrder = onSelectSortOrder,
                     onSelectCollection = onSelectCollection,
                     onOpenManageShelves = onOpenManageShelves,
                     onSearchQueryChange = onSearchQueryChange,
@@ -305,7 +327,9 @@ internal fun BookshelfContent(
 @Composable
 private fun CreaseMasthead(
     showSearchButton: Boolean,
+    showSyncFoldersButton: Boolean,
     onImportFolderClick: () -> Unit,
+    onSyncFoldersClick: () -> Unit,
     onToggleSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -313,7 +337,11 @@ private fun CreaseMasthead(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .statusBarsPadding()
+            .windowInsetsPadding(
+                WindowInsets.statusBars
+                    .union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+            )
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -347,6 +375,13 @@ private fun CreaseMasthead(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (showSyncFoldersButton) {
+                CircularHeaderIconButton(
+                    icon = Icons.Outlined.Sync,
+                    contentDescription = "Sync watched folders",
+                    onClick = onSyncFoldersClick
+                )
+            }
             CircularHeaderIconButton(
                 icon = Icons.Outlined.CreateNewFolder,
                 contentDescription = "Import Folder / OTG Drive",
@@ -403,6 +438,7 @@ private fun PopulatedBookshelfContent(
     onOpenBook: (String) -> Unit,
     onManageBook: (Book) -> Unit,
     onSelectFilter: (BookshelfFilter) -> Unit,
+    onSelectSortOrder: (LibrarySortOrder) -> Unit,
     onSelectCollection: (String) -> Unit,
     onOpenManageShelves: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -410,7 +446,7 @@ private fun PopulatedBookshelfContent(
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        modifier = modifier,
+        modifier = modifier.imePadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 104.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -484,21 +520,98 @@ private fun PopulatedBookshelfContent(
             val activeShelfName = uiState.selectedCollectionId?.let { id ->
                 uiState.collections.firstOrNull { it.id == id }?.name
             }
+            var sortMenuExpanded by remember { mutableStateOf(false) }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = activeShelfName ?: "Your Shelf",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "${uiState.filteredBooks.size} ${if (uiState.filteredBooks.size == 1) "book" else "books"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeShelfName ?: "Your Shelf",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${uiState.filteredBooks.size} ${if (uiState.filteredBooks.size == 1) "book" else "books"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Box {
+                    TactileSurface(
+                        containerColor = CreaseTheme.colors.paperElevated,
+                        shape = RoundedCornerShape(999.dp),
+                        cornerRadius = 20.dp,
+                        shadowOffset = 1.5.dp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { sortMenuExpanded = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Sort,
+                                contentDescription = "Sort library",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = uiState.sortOrder.label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false },
+                        containerColor = CreaseTheme.colors.paperElevated
+                    ) {
+                        LibrarySortOrder.entries.forEach { order ->
+                            val isSelected = order == uiState.sortOrder
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = order.label,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                },
+                                leadingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    onSelectSortOrder(order)
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
 

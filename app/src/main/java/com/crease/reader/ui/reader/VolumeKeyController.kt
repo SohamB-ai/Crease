@@ -16,9 +16,15 @@ enum class VolumeKeyAction {
 /**
  * Coordinates hardware volume-rocker interception between [com.crease.reader.MainActivity]
  * and the active reader screen without relying on Compose focus state.
+ *
+ * Uses an active session token so an exiting ReaderScreen cannot disable interception after
+ * a new ReaderScreen instance has already acquired ownership.
  */
 @Singleton
 class VolumeKeyController @Inject constructor() {
+
+    @Volatile
+    private var activeSessionId: String? = null
 
     @Volatile
     private var isReaderActive: Boolean = false
@@ -32,19 +38,28 @@ class VolumeKeyController @Inject constructor() {
     )
     val events: SharedFlow<VolumeKeyAction> = _events.asSharedFlow()
 
-    fun setReaderActive(active: Boolean) {
-        isReaderActive = active
+    @Synchronized
+    fun setReaderActive(active: Boolean, sessionId: String? = null) {
+        if (active) {
+            activeSessionId = sessionId
+            isReaderActive = true
+        } else if (sessionId == null || activeSessionId == null || activeSessionId == sessionId) {
+            activeSessionId = null
+            isReaderActive = false
+        }
     }
 
     fun setVolumeNavigationEnabled(enabled: Boolean) {
         isVolumeNavigationEnabled = enabled
     }
 
+    fun isIntercepting(): Boolean = isReaderActive && isVolumeNavigationEnabled
+
     /**
      * Intercepts volume up/down events when the reader is active and volume navigation is enabled.
      * Consumes both ACTION_DOWN and ACTION_UP to suppress the system volume HUD.
      */
-    fun onDispatchKeyEvent(keyCode: Int, action: Int, repeatCount: Int): Boolean {
+    fun onKeyEvent(keyCode: Int, action: Int, repeatCount: Int): Boolean {
         if (!isReaderActive || !isVolumeNavigationEnabled) return false
         val mapped = when (keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> VolumeKeyAction.NEXT
@@ -56,4 +71,7 @@ class VolumeKeyController @Inject constructor() {
         }
         return action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP
     }
+
+    fun onDispatchKeyEvent(keyCode: Int, action: Int, repeatCount: Int): Boolean =
+        onKeyEvent(keyCode = keyCode, action = action, repeatCount = repeatCount)
 }

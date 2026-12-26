@@ -41,7 +41,8 @@ import kotlin.math.roundToInt
  * Pure-Kotlin helper computing power-of-2 [BitmapFactory.Options.inSampleSize] values.
  */
 internal object CbzSampleSizeCalculator {
-    const val MAX_DECODED_HEIGHT_PX = 8192
+    const val MAX_DECODED_HEIGHT_PX = 4096
+    const val MAX_DECODED_PIXELS = 6_000_000L
 
     fun calculateInSampleSize(
         rawWidth: Int,
@@ -54,7 +55,12 @@ internal object CbzSampleSizeCalculator {
         while ((rawWidth / (sampleSize * 2)) >= targetWidthPx && (rawHeight / sampleSize) > 1) {
             sampleSize *= 2
         }
-        while ((rawHeight / sampleSize) > maxHeightPx && (rawWidth / sampleSize) > 1) {
+        while (
+            ((rawHeight / sampleSize) > maxHeightPx ||
+                (rawWidth.toLong() / sampleSize) * (rawHeight.toLong() / sampleSize) > MAX_DECODED_PIXELS) &&
+            (rawWidth / sampleSize) > 1 &&
+            (rawHeight / sampleSize) > 1
+        ) {
             sampleSize *= 2
         }
         return sampleSize.coerceAtLeast(1)
@@ -264,12 +270,10 @@ class CbzDocumentEngine @Inject constructor(
                 val rawDestHeight = (request.targetWidthPx.toFloat() * croppedHeight / croppedWidth)
                     .roundToInt()
                     .coerceAtLeast(1)
-                val (destWidth, destHeight) = if (rawDestHeight <= CbzSampleSizeCalculator.MAX_DECODED_HEIGHT_PX) {
-                    request.targetWidthPx to rawDestHeight
-                } else {
-                    val scale = CbzSampleSizeCalculator.MAX_DECODED_HEIGHT_PX.toFloat() / rawDestHeight.toFloat()
-                    (request.targetWidthPx * scale).roundToInt().coerceAtLeast(1) to CbzSampleSizeCalculator.MAX_DECODED_HEIGHT_PX
-                }
+                val (destWidth, destHeight) = clampBitmapDimensions(
+                    targetWidthPx = request.targetWidthPx,
+                    targetHeightPx = rawDestHeight
+                )
 
                 val finalBitmap = if (
                     bounds.isFullPage &&
@@ -398,5 +402,24 @@ class CbzDocumentEngine @Inject constructor(
 
     companion object {
         private const val PROXY_WIDTH_PX = 180
+
+        private fun clampBitmapDimensions(targetWidthPx: Int, targetHeightPx: Int): Pair<Int, Int> {
+            var w = targetWidthPx.coerceAtLeast(1)
+            var h = targetHeightPx.coerceAtLeast(1)
+            if (h > CbzSampleSizeCalculator.MAX_DECODED_HEIGHT_PX) {
+                val scale = CbzSampleSizeCalculator.MAX_DECODED_HEIGHT_PX.toFloat() / h.toFloat()
+                w = (w * scale).roundToInt().coerceAtLeast(1)
+                h = CbzSampleSizeCalculator.MAX_DECODED_HEIGHT_PX
+            }
+            val totalPixels = w.toLong() * h.toLong()
+            if (totalPixels > CbzSampleSizeCalculator.MAX_DECODED_PIXELS) {
+                val scale = kotlin.math.sqrt(
+                    CbzSampleSizeCalculator.MAX_DECODED_PIXELS.toDouble() / totalPixels.toDouble()
+                ).toFloat()
+                w = (w * scale).roundToInt().coerceAtLeast(1)
+                h = (h * scale).roundToInt().coerceAtLeast(1)
+            }
+            return w to h
+        }
     }
 }

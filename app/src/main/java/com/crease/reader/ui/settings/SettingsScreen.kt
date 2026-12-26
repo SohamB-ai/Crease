@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material.icons.rounded.Add
@@ -109,6 +109,7 @@ fun SettingsScreen(
     val isDndAccessGranted by viewModel.isDndAccessGranted.collectAsStateWithLifecycle()
     val showDndPermissionDialog by viewModel.showDndPermissionDialog.collectAsStateWithLifecycle()
     val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
+    val isSyncingFolders by viewModel.isSyncingFolders.collectAsStateWithLifecycle()
     val backupStatusMessage by viewModel.backupStatusMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -148,8 +149,11 @@ fun SettingsScreen(
         preferences = preferences,
         isDndAccessGranted = isDndAccessGranted,
         isBackupBusy = isBackupBusy,
+        isSyncingFolders = isSyncingFolders,
         backupStatusMessage = backupStatusMessage,
         onConsumeBackupMessage = viewModel::onConsumeBackupStatusMessage,
+        onSyncWatchedFolders = viewModel::onSyncWatchedFolders,
+        onClearWatchedFolders = viewModel::onClearWatchedFolders,
         onExportBackupClick = {
             val dateStamp = LocalDate.now().toString()
             exportBackupLauncher.launch("crease_backup_$dateStamp.json")
@@ -201,8 +205,11 @@ private fun SettingsContent(
     preferences: ReaderPreferences,
     isDndAccessGranted: Boolean,
     isBackupBusy: Boolean,
+    isSyncingFolders: Boolean,
     backupStatusMessage: String?,
     onConsumeBackupMessage: () -> Unit,
+    onSyncWatchedFolders: () -> Unit,
+    onClearWatchedFolders: () -> Unit,
     onExportBackupClick: () -> Unit,
     onRestoreBackupClick: () -> Unit,
     onNavigateBack: () -> Unit,
@@ -290,7 +297,6 @@ private fun SettingsContent(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
@@ -584,6 +590,86 @@ private fun SettingsContent(
                     checked = preferences.hapticsEnabled,
                     onCheckedChange = onSetHapticsEnabled
                 )
+            }
+
+            SettingsSectionCard(title = "Watched Folders") {
+                val folderCount = preferences.watchedFolderUris.size
+                Text(
+                    text = if (folderCount == 0) {
+                        "No watched folders added yet"
+                    } else {
+                        "$folderCount watched folder${if (folderCount == 1) "" else "s"} configured"
+                    },
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Folders or OTG drives imported from the Bookshelf are remembered here so you can pull in newly added PDF, CBZ, or EPUB files without creating duplicates.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onSyncWatchedFolders,
+                        enabled = !isSyncingFolders && folderCount > 0,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .tactileOffsetShadow(
+                                shadowColor = CreaseTheme.colors.tactileInk,
+                                cornerRadius = 24.dp,
+                                offset = 2.dp
+                            )
+                    ) {
+                        if (isSyncingFolders) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Sync,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Sync Watched Folders",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    if (folderCount > 0) {
+                        OutlinedButton(
+                            onClick = onClearWatchedFolders,
+                            enabled = !isSyncingFolders,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.background,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Text(
+                                text = "Clear",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
             }
 
             SettingsSectionCard(title = "Backup & Restore") {

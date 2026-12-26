@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalTime
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.math.max
@@ -138,8 +139,11 @@ class ReaderViewModel @Inject constructor(
     private val dndSanctuaryManager: DndSanctuaryManager,
     private val estimateTimeLeftUseCase: EstimateTimeLeftUseCase,
     private val resolveReaderAppearanceUseCase: ResolveReaderAppearanceUseCase,
-    val volumeKeyController: VolumeKeyController
+    val volumeKeyController: VolumeKeyController,
+    val sessionCoordinator: ReaderSessionCoordinator
 ) : ViewModel() {
+
+    val sessionId: String = UUID.randomUUID().toString()
 
     private data class PendingKelvinSave(
         val bookId: String?,
@@ -428,6 +432,23 @@ class ReaderViewModel @Inject constructor(
                 prefetchNeighbors = prefetchNeighbors
             )
         )
+    }
+
+    suspend fun renderScrubberThumbnail(pageIndex: Int): Bitmap? {
+        val engine = activeEngineSession?.engine ?: return null
+        val total = _uiState.value.pageCount
+        if (total <= 0 || pageIndex !in 0 until total) return null
+        return runCatching {
+            engine.renderPage(
+                PageRenderRequest(
+                    pageIndex = pageIndex,
+                    targetWidthPx = SCRUBBER_THUMBNAIL_WIDTH_PX,
+                    applyAutoCrop = false,
+                    bitmapConfig = Bitmap.Config.RGB_565,
+                    prefetchNeighbors = false
+                )
+            )
+        }.getOrNull()
     }
 
     fun onPageSettled(
@@ -803,7 +824,7 @@ class ReaderViewModel @Inject constructor(
         val state = _uiState.value
         if (state.preferences.autoDndSanctuary) {
             pendingDndEnableAfterSettings = false
-            dndSanctuaryManager.exitAndRestore()
+            dndSanctuaryManager.exitAndRestore(sessionId)
             _uiState.update {
                 it.copy(
                     preferences = it.preferences.copy(autoDndSanctuary = false),
@@ -817,7 +838,7 @@ class ReaderViewModel @Inject constructor(
         } else if (dndSanctuaryManager.isPolicyAccessGranted()) {
             pendingDndEnableAfterSettings = false
             val result = if (isLifecycleResumed) {
-                dndSanctuaryManager.enterSanctuary(autoDndEnabled = true)
+                dndSanctuaryManager.enterSanctuary(autoDndEnabled = true, sessionId = sessionId)
             } else {
                 SanctuaryEntryResult.DISABLED
             }
@@ -1122,7 +1143,7 @@ class ReaderViewModel @Inject constructor(
     fun onReaderPaused() {
         isLifecycleResumed = false
         stopLocalClockTicker()
-        dndSanctuaryManager.exitAndRestore()
+        dndSanctuaryManager.exitAndRestore(sessionId)
         _uiState.update { it.copy(isSanctuaryActive = false) }
         flushProgressAndSession()
     }
@@ -1130,7 +1151,7 @@ class ReaderViewModel @Inject constructor(
     fun onReaderDisposed() {
         isLifecycleResumed = false
         stopLocalClockTicker()
-        dndSanctuaryManager.exitAndRestore()
+        dndSanctuaryManager.exitAndRestore(sessionId)
         _uiState.update { it.copy(isSanctuaryActive = false) }
         flushProgressAndSession()
     }
@@ -1138,11 +1159,11 @@ class ReaderViewModel @Inject constructor(
     private fun syncSanctuaryForCurrentState(autoDndEnabled: Boolean) {
         val state = _uiState.value
         if (!autoDndEnabled || state.errorMessage != null) {
-            dndSanctuaryManager.exitAndRestore()
+            dndSanctuaryManager.exitAndRestore(sessionId)
             _uiState.update { it.copy(isSanctuaryActive = false) }
             return
         }
-        val result = dndSanctuaryManager.enterSanctuary(autoDndEnabled = true)
+        val result = dndSanctuaryManager.enterSanctuary(autoDndEnabled = true, sessionId = sessionId)
         _uiState.update {
             it.copy(isSanctuaryActive = result == SanctuaryEntryResult.ACTIVE)
         }
@@ -1272,7 +1293,8 @@ class ReaderViewModel @Inject constructor(
         debounceSaveJob?.cancel()
         kelvinDebounceJob?.cancel()
         stopLocalClockTicker()
-        dndSanctuaryManager.exitAndRestore()
+        dndSanctuaryManager.exitAndRestore(sessionId)
+        sessionCoordinator.releaseIfOwner(sessionId)
         val sessionToClose = activeEngineSession
         activeEngineSession = null
         val pendingKelvin = pendingKelvinSave
@@ -1303,5 +1325,6 @@ class ReaderViewModel @Inject constructor(
         const val PROGRESS_SAVE_DEBOUNCE_MS = 400L
         const val KELVIN_SAVE_DEBOUNCE_MS = 150L
         const val LOCAL_CLOCK_TICK_MS = 30_000L
+        const val SCRUBBER_THUMBNAIL_WIDTH_PX = 120
     }
 }

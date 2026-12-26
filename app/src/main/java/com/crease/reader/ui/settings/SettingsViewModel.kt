@@ -9,6 +9,7 @@ import com.crease.reader.domain.model.OrientationLock
 import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderPreferences
 import com.crease.reader.domain.model.ReaderTheme
+import com.crease.reader.domain.usecase.SyncWatchedFoldersUseCase
 import com.crease.reader.engine.tactile.DndSanctuaryManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +29,8 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     private val preferencesDataStore: ReaderPreferencesDataStore,
     private val dndSanctuaryManager: DndSanctuaryManager,
-    private val backupManager: CreaseBackupManager
+    private val backupManager: CreaseBackupManager,
+    private val syncWatchedFoldersUseCase: SyncWatchedFoldersUseCase
 ) : ViewModel() {
 
     val preferences: StateFlow<ReaderPreferences> = preferencesDataStore.preferences.stateIn(
@@ -45,6 +47,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _isBackupBusy = MutableStateFlow(false)
     val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
+
+    private val _isSyncingFolders = MutableStateFlow(false)
+    val isSyncingFolders: StateFlow<Boolean> = _isSyncingFolders.asStateFlow()
 
     private val _backupStatusMessage = MutableStateFlow<String?>(null)
     val backupStatusMessage: StateFlow<String?> = _backupStatusMessage.asStateFlow()
@@ -231,6 +236,40 @@ class SettingsViewModel @Inject constructor(
                     "Restore failed: ${err.localizedMessage ?: "Invalid Crease backup JSON."}"
                 }
             )
+        }
+    }
+
+    fun onSyncWatchedFolders() {
+        viewModelScope.launch {
+            _isSyncingFolders.value = true
+            val result = runCatching { syncWatchedFoldersUseCase() }
+            _isSyncingFolders.value = false
+            _backupStatusMessage.value = result.fold(
+                onSuccess = { sync ->
+                    when {
+                        sync.folderCount == 0 ->
+                            "No watched folders yet. Import a folder from the Bookshelf first."
+                        sync.accessibleFolders == 0 ->
+                            "Watched folders or drives are currently unavailable."
+                        sync.summary.importedBooks > 0 -> {
+                            val added = sync.summary.importedBooks
+                            "Synced $added new book${if (added == 1) "" else "s"} (${sync.summary.skippedDuplicates} duplicates skipped)."
+                        }
+                        else ->
+                            "All ${sync.accessibleFolders} watched folder(s) are up to date."
+                    }
+                },
+                onFailure = { err ->
+                    "Folder sync failed: ${err.localizedMessage ?: "Unable to read watched folders."}"
+                }
+            )
+        }
+    }
+
+    fun onClearWatchedFolders() {
+        viewModelScope.launch {
+            preferencesDataStore.clearWatchedFolderUris()
+            _backupStatusMessage.value = "Cleared watched folder list."
         }
     }
 

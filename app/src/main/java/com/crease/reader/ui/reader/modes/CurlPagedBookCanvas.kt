@@ -563,7 +563,7 @@ fun CurlPagedBookCanvas(
                                 val totalDelta = change.position - startPos
                                 if (totalDelta.getDistance() > touchSlop &&
                                     abs(totalDelta.x) > touchSlop * 0.4f &&
-                                    abs(totalDelta.x) > abs(totalDelta.y) * 0.25f
+                                    abs(totalDelta.x) > abs(totalDelta.y)
                                 ) {
                                     val resolved = PageCurlPhysics.resolveDragDirection(
                                         deltaX = totalDelta.x,

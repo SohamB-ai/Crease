@@ -36,8 +36,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.crease.reader.domain.model.ReadingMode
@@ -79,11 +78,8 @@ fun VerticalManhwaList(
     contentRevision: Int = 0,
     onZoomChanged: (Boolean) -> Unit = {}
 ) {
-    val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    val estimatedViewportWidthPx = with(density) {
-        configuration.screenWidthDp.dp.toPx().roundToInt().coerceAtLeast(480)
-    }
+    val containerWidthPx = LocalWindowInfo.current.containerSize.width
+    val estimatedViewportWidthPx = containerWidthPx.takeIf { it > 0 } ?: 1080
 
     val safeInitialPage = initialPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
     val estimatedInitialItemHeightPx = (

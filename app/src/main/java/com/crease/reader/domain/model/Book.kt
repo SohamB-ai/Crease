@@ -93,7 +93,9 @@ data class ReaderPreferences(
     val autoDndSanctuary: Boolean = false,
     val splitMangaSpreads: Boolean = true,
     val epubFontSizeSp: Float = 18f,
-    val epubLineSpacingMultiplier: Float = 1.45f
+    val epubLineSpacingMultiplier: Float = 1.45f,
+    val librarySortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_READ,
+    val watchedFolderUris: Set<String> = emptySet()
 )
 
 /**

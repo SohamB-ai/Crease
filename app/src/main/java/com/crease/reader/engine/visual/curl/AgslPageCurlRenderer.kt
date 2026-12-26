@@ -135,6 +135,13 @@ private fun AgslPageCurlSurface(
             eraseColor(android.graphics.Color.WHITE)
         }
     }
+    DisposableEffect(fallbackBitmap) {
+        onDispose {
+            if (!fallbackBitmap.isRecycled) {
+                fallbackBitmap.recycle()
+            }
+        }
+    }
     val fallbackShader = remember(fallbackBitmap) {
         BitmapShader(fallbackBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
     }

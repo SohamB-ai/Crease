@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -182,6 +183,98 @@ class CreaseBackupManagerTest {
         assertEquals(3400, restoredPrefs.kelvinTemperature)
         assertEquals(false, restoredPrefs.splitMangaSpreads)
         assertEquals(21f, restoredPrefs.epubFontSizeSp, 0.01f)
+    }
+
+    @Test
+    fun restorePreservesNewerLocalProgressAndReplacesOnlyUnreadableUri() = runTest {
+        val targetBookDao = InMemoryBookDao().apply {
+            upsertBook(
+                BookEntity(
+                    id = "local-1",
+                    title = "Dune",
+                    uriString = "content://local-broken/dune.epub",
+                    fileHash = "hash_dune",
+                    fileFormat = FileFormat.EPUB,
+                    readingMode = ReadingMode.BOOK,
+                    totalPages = 300,
+                    currentPage = 180,
+                    verticalScrollOffset = 0f,
+                    lastReadAt = 5_000L,
+                    createdAt = 1_000L,
+                    updatedAt = 5_000L
+                )
+            )
+        }
+        val targetDataStore = createPrefsDataStore("conflict_prefs.preferences_pb")
+        val restorer = CreaseBackupManager(
+            context = ContextWrapper(null),
+            bookDao = targetBookDao,
+            bookmarkDao = InMemoryBookmarkDao(),
+            readingSessionDao = InMemorySessionDao(),
+            collectionDao = InMemoryCollectionDao(),
+            preferencesDataStore = targetDataStore,
+            uriReadabilityChecker = LocalUriReadabilityChecker { uri ->
+                uri == "content://backup-valid/dune.epub"
+            },
+            widgetUpdater = object : ContinueReadingWidgetUpdater {
+                override fun notifyLibraryChanged() = Unit
+            }
+        )
+
+        val olderBackupJson = """
+            {
+              "schemaVersion": 1,
+              "exportedAtEpochMs": 3000,
+              "books": [
+                {
+                  "id": "backup-1",
+                  "title": "Dune",
+                  "uriString": "content://backup-valid/dune.epub",
+                  "fileHash": "hash_dune",
+                  "fileFormat": "EPUB",
+                  "readingMode": "BOOK",
+                  "totalPages": 290,
+                  "currentPage": 42,
+                  "verticalScrollOffset": 0.0,
+                  "lastReadAt": 2000,
+                  "createdAt": 1000,
+                  "updatedAt": 2000
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val summary = restorer.restoreFromJsonString(olderBackupJson)
+        assertEquals(1, summary.booksMerged)
+        val merged = targetBookDao.getBookById("local-1")!!
+        // Newer local progress (180 @ 5000ms) is preserved over older backup (42 @ 2000ms)
+        assertEquals(180, merged.currentPage)
+        assertEquals(300, merged.totalPages)
+        // Broken local URI was replaced because backup URI is readable
+        assertEquals("content://backup-valid/dune.epub", merged.uriString)
+    }
+
+    @Test
+    fun restoreRejectsUnsupportedSchemaVersion() = runTest {
+        val restorer = CreaseBackupManager(
+            context = ContextWrapper(null),
+            bookDao = InMemoryBookDao(),
+            bookmarkDao = InMemoryBookmarkDao(),
+            readingSessionDao = InMemorySessionDao(),
+            collectionDao = InMemoryCollectionDao(),
+            preferencesDataStore = createPrefsDataStore("bad_schema.preferences_pb"),
+            uriReadabilityChecker = LocalUriReadabilityChecker { false },
+            widgetUpdater = object : ContinueReadingWidgetUpdater {
+                override fun notifyLibraryChanged() = Unit
+            }
+        )
+
+        try {
+            restorer.restoreFromJsonString("""{"schemaVersion":0,"exportedAtEpochMs":1000}""")
+            fail("Expected IllegalArgumentException for schemaVersion 0")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
     }
 
     private fun createPrefsDataStore(fileName: String): ReaderPreferencesDataStore {

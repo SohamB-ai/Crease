@@ -14,7 +14,7 @@ All architecture, schema, UX, and milestone details live in `docs/`. Always insp
   - `PdfRenderer` is NOT thread-safe: guard all page operations behind a Kotlin `Mutex` on a single-threaded IO dispatcher (`Dispatchers.IO.limitedParallelism(1)`).
   - Never copy user PDFs into app-private storage; always persist SAF URI permissions.
   - Cap bitmap `LruCache` safely to avoid OOM on 300+ page comics.
-- **Visual Direction:** Warm, calm, editorial minimalism. Paper-like tones (warm cream `#F6F1E7`, ink charcoal `#1E1C1A`, muted terracotta/amber accent `#B5654B`, soft stone borders). Avoid generic Material purple/blue defaults.
+- **Visual Direction:** Warm, tactile Stitch editorial minimalism. Paper-like tones (warm butter cream `#FFFBF2`, espresso ink `#231D1A`, tangerine accent `#FF6B4A`, soft stone borders `#DCD0BE`, format accents Marigold `#FFB703` / Berry `#FF4D79` / Mint `#1FC28B`). Avoid generic Material purple/blue defaults.
 
 ## Build & Workflow Rules
 1. **Strict Single-Phase Execution:** Implement ONLY the phase explicitly requested. Do not scaffold or implement features from later phases early unless explicitly listed in the current phase deliverables.

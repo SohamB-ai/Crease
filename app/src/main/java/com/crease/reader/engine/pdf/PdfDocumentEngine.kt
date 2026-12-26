@@ -349,7 +349,8 @@ class PdfDocumentEngine @Inject constructor(
     companion object {
         private const val PROXY_WIDTH_PX = 180
         private const val MAX_PROXY_HEIGHT_PX = 1024
-        private const val MAX_RENDER_HEIGHT_PX = 8192
+        private const val MAX_RENDER_HEIGHT_PX = 4096
+        private const val MAX_RENDER_PIXELS = 6_000_000L
 
         internal fun computeBookCacheId(uri: Uri): String {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -384,13 +385,21 @@ class PdfDocumentEngine @Inject constructor(
                 .roundToInt()
                 .coerceAtLeast(1)
 
-            return if (rawHeight <= MAX_RENDER_HEIGHT_PX) {
-                targetWidthPx to rawHeight
-            } else {
-                val scale = MAX_RENDER_HEIGHT_PX.toFloat() / rawHeight.toFloat()
-                val scaledWidth = (targetWidthPx * scale).roundToInt().coerceAtLeast(1)
-                scaledWidth to MAX_RENDER_HEIGHT_PX
+            var destWidth = targetWidthPx.coerceAtLeast(1)
+            var destHeight = rawHeight
+
+            if (destHeight > MAX_RENDER_HEIGHT_PX) {
+                val scale = MAX_RENDER_HEIGHT_PX.toFloat() / destHeight.toFloat()
+                destWidth = (destWidth * scale).roundToInt().coerceAtLeast(1)
+                destHeight = MAX_RENDER_HEIGHT_PX
             }
+            val totalPixels = destWidth.toLong() * destHeight.toLong()
+            if (totalPixels > MAX_RENDER_PIXELS) {
+                val scale = kotlin.math.sqrt(MAX_RENDER_PIXELS.toDouble() / totalPixels.toDouble()).toFloat()
+                destWidth = (destWidth * scale).roundToInt().coerceAtLeast(1)
+                destHeight = (destHeight * scale).roundToInt().coerceAtLeast(1)
+            }
+            return destWidth to destHeight
         }
     }
 }

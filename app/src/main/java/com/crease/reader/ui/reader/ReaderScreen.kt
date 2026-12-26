@@ -120,6 +120,9 @@ fun ReaderScreen(
     val window = activity?.window
     val isSystemDark = isSystemInDarkTheme()
     val latestIsSystemDark by rememberUpdatedState(isSystemDark)
+    val latestIsHudVisible by rememberUpdatedState(uiState.isHudVisible)
+    val latestHasError by rememberUpdatedState(uiState.errorMessage != null)
+    val sessionId = viewModel.sessionId
 
     val relinkLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -146,11 +149,19 @@ fun ReaderScreen(
         BlueLightMatrixFactory.canvasBackgroundColor(activeTheme, activeKelvin)
     }
 
-    // Register hardware volume-rocker interception while ReaderScreen is active
-    DisposableEffect(viewModel.volumeKeyController) {
-        viewModel.volumeKeyController.setReaderActive(true)
+    // Acquire session ownership first so releaseIfOwner runs last (reverse DisposableEffect order)
+    DisposableEffect(viewModel.sessionCoordinator, sessionId) {
+        viewModel.sessionCoordinator.acquire(sessionId)
         onDispose {
-            viewModel.volumeKeyController.setReaderActive(false)
+            viewModel.sessionCoordinator.releaseIfOwner(sessionId)
+        }
+    }
+
+    // Register hardware volume-rocker interception while ReaderScreen is active
+    DisposableEffect(viewModel.volumeKeyController, sessionId) {
+        viewModel.volumeKeyController.setReaderActive(true, sessionId)
+        onDispose {
+            viewModel.volumeKeyController.setReaderActive(false, sessionId)
         }
     }
 
@@ -160,12 +171,28 @@ fun ReaderScreen(
         )
     }
 
-    // Track active reading session clock and flush progress on lifecycle transitions
-    DisposableEffect(lifecycleOwner, viewModel) {
+    // Track active reading session clock, flush progress, and restore/hide system bars on lifecycle transitions
+    DisposableEffect(lifecycleOwner, viewModel, window, view, sessionId) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.onReaderResumed()
-                Lifecycle.Event.ON_PAUSE -> viewModel.onReaderPaused()
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.onReaderResumed()
+                    if (window != null && viewModel.sessionCoordinator.isOwner(sessionId)) {
+                        val controller = WindowCompat.getInsetsController(window, view)
+                        if (latestIsHudVisible || latestHasError) {
+                            controller.show(WindowInsetsCompat.Type.systemBars())
+                        } else {
+                            controller.hide(WindowInsetsCompat.Type.systemBars())
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    viewModel.onReaderPaused()
+                    if (window != null && viewModel.sessionCoordinator.isOwner(sessionId)) {
+                        WindowCompat.getInsetsController(window, view)
+                            .show(WindowInsetsCompat.Type.systemBars())
+                    }
+                }
                 else -> Unit
             }
         }
@@ -180,7 +207,7 @@ fun ReaderScreen(
     }
 
     // Orientation lock preference applied while ReaderScreen is active, restored on exit
-    DisposableEffect(activity, uiState.preferences.orientationLock) {
+    DisposableEffect(activity, uiState.preferences.orientationLock, sessionId) {
         if (activity != null) {
             activity.requestedOrientation = when (uiState.preferences.orientationLock) {
                 OrientationLock.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -189,12 +216,14 @@ fun ReaderScreen(
             }
         }
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (viewModel.sessionCoordinator.isOwner(sessionId)) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
     }
 
     // Keep screen on preference
-    DisposableEffect(window, uiState.preferences.keepScreenOn) {
+    DisposableEffect(window, uiState.preferences.keepScreenOn, sessionId) {
         if (window != null) {
             if (uiState.preferences.keepScreenOn) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -203,7 +232,9 @@ fun ReaderScreen(
             }
         }
         onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (viewModel.sessionCoordinator.isOwner(sessionId)) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
         }
     }
 
@@ -234,9 +265,9 @@ fun ReaderScreen(
     }
 
     // Restore system bars and default theme icon appearance on exit
-    DisposableEffect(window, view) {
+    DisposableEffect(window, view, sessionId) {
         onDispose {
-            if (window != null) {
+            if (window != null && viewModel.sessionCoordinator.isOwner(sessionId)) {
                 val controller = WindowCompat.getInsetsController(window, view)
                 controller.show(WindowInsetsCompat.Type.systemBars())
                 val defaultDarkIcons = !latestIsSystemDark
@@ -497,6 +528,7 @@ fun ReaderScreen(
                         onNavigateBack()
                     },
                     onToggleBookmark = viewModel::onToggleBookmark,
+                    activeTheme = activeTheme,
                     isRibbonOnCurrentPage = uiState.isCurrentPageRibbon,
                     isSanctuaryEnabled = uiState.preferences.autoDndSanctuary,
                     isSanctuaryActive = uiState.isSanctuaryActive,
@@ -573,7 +605,8 @@ fun ReaderScreen(
                         epubFontSizeSp = uiState.preferences.epubFontSizeSp,
                         epubLineSpacingMultiplier = uiState.preferences.epubLineSpacingMultiplier,
                         onAdjustEpubFontSize = viewModel::onAdjustEpubFontSize,
-                        onCycleEpubLineSpacing = viewModel::onCycleEpubLineSpacing
+                        onCycleEpubLineSpacing = viewModel::onCycleEpubLineSpacing,
+                        onLoadScrubberThumbnail = viewModel::renderScrubberThumbnail
                     )
                 }
             }

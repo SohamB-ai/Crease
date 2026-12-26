@@ -144,10 +144,12 @@ class PaperFoleyPlayerTest {
     }
 
     @Test
-    fun pageTurnSoftWavExistsUnder25KbWithValidRiffPcmHeader() {
-        val wavFile = resolveRawWav("page_turn_soft.wav")
-        assertNotNull("Expected res/raw/page_turn_soft.wav to exist", wavFile)
-        assertValidPcmWav(wavFile!!.readBytes(), requireDurationWindow = false)
+    fun orphanedPageTurnSoftWavIsRemovedAndFiveClipsExist() {
+        val orphaned = resolveRawWav("page_turn_soft.wav")
+        assertEquals("Orphaned page_turn_soft.wav should not remain in res/raw/", null, orphaned)
+        for (i in 1..PaperFoleyPlayer.CLIP_COUNT) {
+            assertNotNull("Expected res/raw/page_turn_soft_$i.wav to exist", resolveRawWav("page_turn_soft_$i.wav"))
+        }
     }
 
     @Test

@@ -66,6 +66,7 @@ class DndSanctuaryManager @Inject constructor(
     private val lock = Any()
     private var savedInterruptionFilter: Int? = null
     private var isSanctuaryApplied: Boolean = false
+    private var ownerSessionId: String? = null
 
     fun isPolicyAccessGranted(): Boolean = gateway.isPolicyAccessGranted()
 
@@ -78,17 +79,26 @@ class DndSanctuaryManager @Inject constructor(
      * is granted. If [autoDndEnabled] is false while sanctuary is active, restores the prior
      * interruption filter immediately.
      */
-    fun enterSanctuary(autoDndEnabled: Boolean): SanctuaryEntryResult = synchronized(lock) {
+    fun enterSanctuary(
+        autoDndEnabled: Boolean,
+        sessionId: String? = null
+    ): SanctuaryEntryResult = synchronized(lock) {
         if (!autoDndEnabled) {
-            restoreLocked()
+            if (sessionId == null || ownerSessionId == null || ownerSessionId == sessionId) {
+                restoreLocked()
+            }
             return@synchronized SanctuaryEntryResult.DISABLED
         }
         if (!gateway.isPolicyAccessGranted()) {
             savedInterruptionFilter = null
             isSanctuaryApplied = false
+            ownerSessionId = null
             return@synchronized SanctuaryEntryResult.PERMISSION_REQUIRED
         }
         if (isSanctuaryApplied) {
+            if (sessionId != null) {
+                ownerSessionId = sessionId
+            }
             return@synchronized SanctuaryEntryResult.ACTIVE
         }
 
@@ -101,34 +111,43 @@ class DndSanctuaryManager @Inject constructor(
                 gateway.setInterruptionFilter(SANCTUARY_INTERRUPTION_FILTER)
             }
             isSanctuaryApplied = true
+            ownerSessionId = sessionId
             SanctuaryEntryResult.ACTIVE
         } catch (_: SecurityException) {
             savedInterruptionFilter = null
             isSanctuaryApplied = false
+            ownerSessionId = null
             SanctuaryEntryResult.PERMISSION_REQUIRED
         } catch (_: Throwable) {
             savedInterruptionFilter = null
             isSanctuaryApplied = false
+            ownerSessionId = null
             SanctuaryEntryResult.DISABLED
         }
     }
 
     /**
-     * Restores the previously saved interruption filter if Reading Sanctuary is active.
+     * Restores the previously saved interruption filter if Reading Sanctuary is active
+     * and owned by [sessionId] (or when [sessionId] is null).
      * Safe and idempotent when invoked repeatedly from both `ON_PAUSE` and `onDispose`.
      */
-    fun exitAndRestore(): Boolean = synchronized(lock) {
+    fun exitAndRestore(sessionId: String? = null): Boolean = synchronized(lock) {
+        if (sessionId != null && ownerSessionId != null && ownerSessionId != sessionId) {
+            return@synchronized false
+        }
         restoreLocked()
     }
 
     private fun restoreLocked(): Boolean {
         if (!isSanctuaryApplied) {
             savedInterruptionFilter = null
+            ownerSessionId = null
             return false
         }
         val filterToRestore = savedInterruptionFilter
         isSanctuaryApplied = false
         savedInterruptionFilter = null
+        ownerSessionId = null
 
         if (filterToRestore != null && gateway.isPolicyAccessGranted()) {
             runCatching {

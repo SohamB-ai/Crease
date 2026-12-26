@@ -3,14 +3,17 @@ package com.crease.reader.ui.bookshelf
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.crease.reader.data.local.prefs.ReaderPreferencesDataStore
 import com.crease.reader.domain.engine.PdfErrorMapper
 import com.crease.reader.domain.model.Book
 import com.crease.reader.domain.model.BookCollection
 import com.crease.reader.domain.model.ImportCandidate
+import com.crease.reader.domain.model.LibrarySortOrder
 import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.domain.repository.BookRepository
 import com.crease.reader.domain.repository.CollectionMembership
 import com.crease.reader.domain.usecase.EstimateTimeLeftUseCase
+import com.crease.reader.domain.usecase.SyncWatchedFoldersUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +21,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -36,6 +40,8 @@ data class BookshelfUiState(
     val continueReadingBook: Book? = null,
     val continueReadingTimeLeft: String? = null,
     val selectedFilter: BookshelfFilter = BookshelfFilter.ALL,
+    val sortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_READ,
+    val watchedFolderCount: Int = 0,
     val collections: List<BookCollection> = emptyList(),
     val collectionMemberships: List<CollectionMembership> = emptyList(),
     val selectedCollectionId: String? = null,
@@ -97,6 +103,8 @@ private data class BookshelfInteractionState(
 @HiltViewModel
 class BookshelfViewModel @Inject constructor(
     private val bookRepository: BookRepository,
+    private val preferencesDataStore: ReaderPreferencesDataStore,
+    private val syncWatchedFoldersUseCase: SyncWatchedFoldersUseCase,
     private val estimateTimeLeftUseCase: EstimateTimeLeftUseCase
 ) : ViewModel() {
 
@@ -105,19 +113,51 @@ class BookshelfViewModel @Inject constructor(
     private val _effects = MutableSharedFlow<BookshelfEffect>()
     val effects = _effects.asSharedFlow()
 
-    private val libraryFlow = combine(
+    init {
+        viewModelScope.launch {
+            val watched = preferencesDataStore.preferences.first().watchedFolderUris
+            if (watched.isNotEmpty()) {
+                val result = syncWatchedFoldersUseCase()
+                if (result.summary.importedBooks > 0) {
+                    val count = result.summary.importedBooks
+                    interactionState.update {
+                        it.copy(
+                            userMessage = "Synced $count new book${if (count == 1) "" else "s"} from watched folders."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private val libraryMetadataFlow = combine(
         bookRepository.observeAllBooks(),
         bookRepository.observeMostRecentBook(),
         bookRepository.observeAllReadingSessions(),
         bookRepository.observeCollections(),
         bookRepository.observeCollectionMemberships()
     ) { allBooks, recentBook, allSessions, collections, memberships ->
-        LibrarySnapshot(
+        BaseLibrarySnapshot(
             allBooks = allBooks,
             recentBook = recentBook,
             allSessions = allSessions,
             collections = collections,
             memberships = memberships
+        )
+    }
+
+    private val libraryFlow = combine(
+        libraryMetadataFlow,
+        preferencesDataStore.preferences
+    ) { base, prefs ->
+        LibrarySnapshot(
+            allBooks = base.allBooks,
+            recentBook = base.recentBook,
+            allSessions = base.allSessions,
+            collections = base.collections,
+            memberships = base.memberships,
+            sortOrder = prefs.librarySortOrder,
+            watchedFolderCount = prefs.watchedFolderUris.size
         )
     }
 
@@ -154,6 +194,7 @@ class BookshelfViewModel @Inject constructor(
                 (book.author?.contains(query, ignoreCase = true) == true)
             matchesCollection && matchesMode && matchesQuery
         }
+        val sortedFiltered = sortBooks(filtered, lib.sortOrder)
 
         val heroBook = lib.recentBook ?: lib.allBooks.firstOrNull()
         val heroTimeLeft = heroBook?.let { hero ->
@@ -169,10 +210,12 @@ class BookshelfViewModel @Inject constructor(
 
         BookshelfUiState(
             allBooks = lib.allBooks,
-            filteredBooks = filtered,
+            filteredBooks = sortedFiltered,
             continueReadingBook = heroBook,
             continueReadingTimeLeft = heroTimeLeft,
             selectedFilter = local.selectedFilter,
+            sortOrder = lib.sortOrder,
+            watchedFolderCount = lib.watchedFolderCount,
             collections = lib.collections,
             collectionMemberships = lib.memberships,
             selectedCollectionId = activeCollectionId,
@@ -270,11 +313,15 @@ class BookshelfViewModel @Inject constructor(
                 }
             }
 
+            if (result.isSuccess) {
+                preferencesDataStore.addWatchedFolderUri(treeUri.toString())
+            }
+
             val summaryMessage = result.fold(
                 onSuccess = { summary ->
                     when {
                         summary.scannedFiles == 0 ->
-                            "No PDF, CBZ, or EPUB files found in that folder."
+                            "Folder saved to watched list • No PDF, CBZ, or EPUB files found yet."
                         summary.importedBooks == 0 && summary.skippedDuplicates > 0 ->
                             "All ${summary.skippedDuplicates} book(s) in this folder are already on your shelf."
                         summary.importedBooks > 0 -> buildString {
@@ -303,6 +350,54 @@ class BookshelfViewModel @Inject constructor(
                     userMessage = summaryMessage
                 )
             }
+        }
+    }
+
+    fun onSyncWatchedFolders() {
+        if (interactionState.value.isImporting) return
+        viewModelScope.launch {
+            interactionState.update {
+                it.copy(
+                    isImporting = true,
+                    importingLabel = "Syncing watched folders…",
+                    importCompletedCount = 0,
+                    importTotalCount = 0
+                )
+            }
+
+            val result = syncWatchedFoldersUseCase { completed, total ->
+                interactionState.update {
+                    it.copy(
+                        importingLabel = "Syncing folders ($completed/$total)…",
+                        importCompletedCount = completed,
+                        importTotalCount = total
+                    )
+                }
+            }
+
+            val message = when {
+                result.folderCount == 0 -> "No watched folders yet. Import a folder first."
+                result.accessibleFolders == 0 -> "Watched folder or drive is currently unavailable."
+                result.summary.importedBooks > 0 -> {
+                    val added = result.summary.importedBooks
+                    "Synced $added new book${if (added == 1) "" else "s"} (${result.summary.skippedDuplicates} already on shelf)."
+                }
+                else -> "Watched folders are up to date."
+            }
+
+            interactionState.update {
+                it.copy(
+                    isImporting = false,
+                    importingLabel = null,
+                    userMessage = message
+                )
+            }
+        }
+    }
+
+    fun onSelectSortOrder(sortOrder: LibrarySortOrder) {
+        viewModelScope.launch {
+            preferencesDataStore.setLibrarySortOrder(sortOrder)
         }
     }
 
@@ -493,11 +588,37 @@ class BookshelfViewModel @Inject constructor(
         interactionState.update { it.copy(userMessage = null) }
     }
 
-    private data class LibrarySnapshot(
+    private data class BaseLibrarySnapshot(
         val allBooks: List<Book>,
         val recentBook: Book?,
         val allSessions: List<com.crease.reader.domain.model.ReadingSession>,
         val collections: List<BookCollection>,
         val memberships: List<CollectionMembership>
     )
+
+    private data class LibrarySnapshot(
+        val allBooks: List<Book>,
+        val recentBook: Book?,
+        val allSessions: List<com.crease.reader.domain.model.ReadingSession>,
+        val collections: List<BookCollection>,
+        val memberships: List<CollectionMembership>,
+        val sortOrder: LibrarySortOrder,
+        val watchedFolderCount: Int
+    )
+
+    companion object {
+        internal fun sortBooks(books: List<Book>, sortOrder: LibrarySortOrder): List<Book> =
+            when (sortOrder) {
+                LibrarySortOrder.RECENTLY_READ -> books.sortedWith(
+                    compareByDescending<Book> { it.lastReadAt ?: Long.MIN_VALUE }
+                        .thenByDescending { it.updatedAt }
+                        .thenByDescending { it.createdAt }
+                )
+                LibrarySortOrder.TITLE_ASC -> books.sortedWith(
+                    compareBy<Book> { it.title.lowercase() }
+                        .thenByDescending { it.createdAt }
+                )
+                LibrarySortOrder.RECENTLY_ADDED -> books.sortedByDescending { it.createdAt }
+            }
+    }
 }

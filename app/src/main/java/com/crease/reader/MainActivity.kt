@@ -49,17 +49,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (::volumeKeyController.isInitialized &&
-            volumeKeyController.onDispatchKeyEvent(
-                keyCode = event.keyCode,
-                action = event.action,
+            event != null &&
+            volumeKeyController.onKeyEvent(
+                keyCode = keyCode,
+                action = KeyEvent.ACTION_DOWN,
                 repeatCount = event.repeatCount
             )
         ) {
             return true
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (::volumeKeyController.isInitialized &&
+            event != null &&
+            volumeKeyController.onKeyEvent(
+                keyCode = keyCode,
+                action = KeyEvent.ACTION_UP,
+                repeatCount = event.repeatCount
+            )
+        ) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     private fun extractDeepLinkBookId(intent: Intent?): String? =

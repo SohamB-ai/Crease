@@ -14,6 +14,7 @@ import com.crease.reader.data.local.db.ReadingSessionDao
 import com.crease.reader.data.local.db.ReadingSessionEntity
 import com.crease.reader.data.local.prefs.ReaderPreferencesDataStore
 import com.crease.reader.domain.model.FileFormat
+import com.crease.reader.domain.model.LibrarySortOrder
 import com.crease.reader.domain.model.OrientationLock
 import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderPreferences
@@ -87,7 +88,8 @@ data class BackupReaderPreferences(
     val autoDndSanctuary: Boolean = false,
     val splitMangaSpreads: Boolean = true,
     val epubFontSizeSp: Float = 18f,
-    val epubLineSpacingMultiplier: Float = 1.45f
+    val epubLineSpacingMultiplier: Float = 1.45f,
+    val librarySortOrder: String = LibrarySortOrder.RECENTLY_READ.name
 ) {
     fun toDomain(): ReaderPreferences {
         val defaults = ReaderPreferences()
@@ -113,7 +115,9 @@ data class BackupReaderPreferences(
             autoDndSanctuary = autoDndSanctuary,
             splitMangaSpreads = splitMangaSpreads,
             epubFontSizeSp = if (epubFontSizeSp.isNaN()) defaults.epubFontSizeSp else epubFontSizeSp.coerceIn(13f, 28f),
-            epubLineSpacingMultiplier = if (epubLineSpacingMultiplier.isNaN()) defaults.epubLineSpacingMultiplier else epubLineSpacingMultiplier.coerceIn(1.15f, 2.0f)
+            epubLineSpacingMultiplier = if (epubLineSpacingMultiplier.isNaN()) defaults.epubLineSpacingMultiplier else epubLineSpacingMultiplier.coerceIn(1.15f, 2.0f),
+            librarySortOrder = LibrarySortOrder.entries.firstOrNull { it.name == librarySortOrder }
+                ?: defaults.librarySortOrder
         )
     }
 
@@ -137,7 +141,8 @@ data class BackupReaderPreferences(
             autoDndSanctuary = prefs.autoDndSanctuary,
             splitMangaSpreads = prefs.splitMangaSpreads,
             epubFontSizeSp = prefs.epubFontSizeSp,
-            epubLineSpacingMultiplier = prefs.epubLineSpacingMultiplier
+            epubLineSpacingMultiplier = prefs.epubLineSpacingMultiplier,
+            librarySortOrder = prefs.librarySortOrder.name
         )
     }
 }
@@ -354,9 +359,11 @@ class CreaseBackupManager @Inject constructor(
                 throw IllegalArgumentException("Unsupported backup schema version ${snapshot.schemaVersion}")
             }
 
-            // 1. Restore preferences
+            // 1. Restore preferences (preserve device-local SAF watched folder URIs)
             val restoredPrefs = snapshot.preferences.toDomain()
-            preferencesDataStore.updatePreferences { restoredPrefs }
+            preferencesDataStore.updatePreferences { existing ->
+                restoredPrefs.copy(watchedFolderUris = existing.watchedFolderUris)
+            }
 
             // 2. Merge books cleanly while protecting valid local SAF URIs on file_hash match
             val backupBookIdToTargetId = HashMap<String, String>(snapshot.books.size)

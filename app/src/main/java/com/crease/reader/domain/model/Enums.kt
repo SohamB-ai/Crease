@@ -45,3 +45,12 @@ enum class PageTurnStyle {
     CURL,
     SLIDE
 }
+
+/**
+ * Library sort ordering options on the Bookshelf.
+ */
+enum class LibrarySortOrder(val label: String) {
+    RECENTLY_READ("Recently Read"),
+    TITLE_ASC("Title A–Z"),
+    RECENTLY_ADDED("Recently Added")
+}

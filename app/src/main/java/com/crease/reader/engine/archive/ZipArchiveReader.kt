@@ -111,7 +111,7 @@ class ZipArchiveReader private constructor(
         )
         return when (entry.compressionMethod) {
             METHOD_STORED -> sliceStream
-            METHOD_DEFLATED -> InflaterInputStream(sliceStream, Inflater(true), 8192)
+            METHOD_DEFLATED -> OwnedInflaterInputStream(sliceStream, Inflater(true), 8192)
             else -> throw IOException("Unsupported ZIP compression method ${entry.compressionMethod} for ${entry.name}")
         }
     }
@@ -202,15 +202,19 @@ class ZipArchiveReader private constructor(
                 openSeekableChannel(fileChannel, ownedCloseables, streamFallback)
             } catch (seekError: Throwable) {
                 if (streamFallback != null) {
-                    val entries = scanSequentialEntries(streamFallback)
-                    ownedCloseables.forEach { runCatching { it.close() } }
-                    ZipArchiveReader(
-                        channel = null,
-                        closeables = emptyList(),
-                        entries = entries,
-                        streamFactory = streamFallback
-                    )
+                    try {
+                        val entries = scanSequentialEntries(streamFallback)
+                        ZipArchiveReader(
+                            channel = null,
+                            closeables = emptyList(),
+                            entries = entries,
+                            streamFactory = streamFallback
+                        )
+                    } finally {
+                        ownedCloseables.forEach { runCatching { it.close() } }
+                    }
                 } else {
+                    ownedCloseables.forEach { runCatching { it.close() } }
                     throw seekError
                 }
             }
@@ -413,6 +417,24 @@ class ZipArchiveReader private constructor(
                     throw EOFException("Unexpected EOF while reading ZIP at offset $offset")
                 }
                 readTotal += read
+            }
+        }
+    }
+
+    internal class OwnedInflaterInputStream(
+        input: InputStream,
+        private val ownedInflater: Inflater,
+        bufferSize: Int = 8192
+    ) : InflaterInputStream(input, ownedInflater, bufferSize) {
+        private var isStreamClosed = false
+
+        override fun close() {
+            if (isStreamClosed) return
+            isStreamClosed = true
+            try {
+                super.close()
+            } finally {
+                ownedInflater.end()
             }
         }
     }

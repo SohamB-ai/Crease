@@ -85,12 +85,7 @@ class CoverCacheManager @Inject constructor(
 
         val zipFormat = runCatching {
             val descriptor = safPermissionManager.openReadDescriptor(uri) ?: return@runCatching null
-            val fis = FileInputStream(descriptor.fileDescriptor)
-            ZipArchiveReader.open(
-                fileChannel = fis.channel,
-                ownedCloseables = listOf(fis, descriptor),
-                streamFallback = { safPermissionManager.openInputStream(uri) }
-            ).use { reader ->
+            openZipReader(uri, descriptor).use { reader ->
                 FileFormatDetector.detectFromArchiveEntries(reader)
             }
         }.getOrNull()
@@ -171,12 +166,7 @@ class CoverCacheManager @Inject constructor(
         val pfd = openDescriptorSafely(uri)
         var coverPath: String? = null
         try {
-            val fis = FileInputStream(pfd.fileDescriptor)
-            return ZipArchiveReader.open(
-                fileChannel = fis.channel,
-                ownedCloseables = listOf(fis, pfd),
-                streamFallback = { safPermissionManager.openInputStream(uri) }
-            ).use { reader ->
+            return openZipReader(uri, pfd).use { reader ->
                 val entries = CbzEntryFilterAndSorter.filterAndSort(reader.entries)
                 if (entries.isEmpty()) {
                     throw PdfAccessException(
@@ -269,12 +259,7 @@ class CoverCacheManager @Inject constructor(
         val pfd = openDescriptorSafely(uri)
         var coverPath: String? = null
         try {
-            val fis = FileInputStream(pfd.fileDescriptor)
-            return ZipArchiveReader.open(
-                fileChannel = fis.channel,
-                ownedCloseables = listOf(fis, pfd),
-                streamFallback = { safPermissionManager.openInputStream(uri) }
-            ).use { reader ->
+            return openZipReader(uri, pfd).use { reader ->
                 val epub = EpubParser.parse(reader)
                 if (epub.chapters.isEmpty()) {
                     throw PdfAccessException(
@@ -332,6 +317,23 @@ class CoverCacheManager @Inject constructor(
             }
             throw t
         }
+    }
+
+    private fun openZipReader(
+        uri: Uri,
+        descriptor: android.os.ParcelFileDescriptor
+    ): ZipArchiveReader {
+        val fis = try {
+            FileInputStream(descriptor.fileDescriptor)
+        } catch (t: Throwable) {
+            runCatching { descriptor.close() }
+            throw t
+        }
+        return ZipArchiveReader.open(
+            fileChannel = fis.channel,
+            ownedCloseables = listOf(fis, descriptor),
+            streamFallback = { safPermissionManager.openInputStream(uri) }
+        )
     }
 
     private fun openDescriptorSafely(uri: Uri) = try {

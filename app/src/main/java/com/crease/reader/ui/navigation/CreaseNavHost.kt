@@ -1,15 +1,22 @@
 package com.crease.reader.ui.navigation
 
+import android.app.Activity
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.crease.reader.ui.bookshelf.BookshelfScreen
@@ -26,6 +33,20 @@ fun CreaseNavHost(
     deepLinkBookId: String? = null,
     onDeepLinkConsumed: () -> Unit = {}
 ) {
+    val view = LocalView.current
+    val isSystemDark = isSystemInDarkTheme()
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val isReaderRoute = currentBackStackEntry?.destination?.hasRoute<CreaseDestination.Reader>() == true
+
+    LaunchedEffect(isReaderRoute, isSystemDark, view) {
+        if (!isReaderRoute && !view.isInEditMode) {
+            val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !isSystemDark
+            controller.isAppearanceLightNavigationBars = !isSystemDark
+        }
+    }
+
     LaunchedEffect(deepLinkBookId) {
         val targetBookId = deepLinkBookId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         navController.navigate(CreaseDestination.Reader(bookId = targetBookId)) {

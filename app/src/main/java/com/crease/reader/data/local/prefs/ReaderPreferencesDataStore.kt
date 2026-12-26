@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.crease.reader.domain.model.LibrarySortOrder
 import com.crease.reader.domain.model.OrientationLock
 import com.crease.reader.domain.model.PageTurnStyle
 import com.crease.reader.domain.model.ReaderPreferences
@@ -46,6 +48,8 @@ class ReaderPreferencesDataStore @Inject constructor(
         val SPLIT_MANGA_SPREADS = booleanPreferencesKey("split_manga_spreads")
         val EPUB_FONT_SIZE_SP = floatPreferencesKey("epub_font_size_sp")
         val EPUB_LINE_SPACING_MULTIPLIER = floatPreferencesKey("epub_line_spacing_multiplier")
+        val LIBRARY_SORT_ORDER = stringPreferencesKey("library_sort_order")
+        val WATCHED_FOLDER_URIS = stringSetPreferencesKey("watched_folder_uris")
     }
 
     val preferences: Flow<ReaderPreferences> = dataStore.data
@@ -93,7 +97,11 @@ class ReaderPreferencesDataStore @Inject constructor(
                 ),
                 epubLineSpacingMultiplier = clampEpubLineSpacing(
                     prefs[Keys.EPUB_LINE_SPACING_MULTIPLIER] ?: defaults.epubLineSpacingMultiplier
-                )
+                ),
+                librarySortOrder = prefs[Keys.LIBRARY_SORT_ORDER]
+                    ?.let { raw -> LibrarySortOrder.entries.firstOrNull { it.name == raw } }
+                    ?: defaults.librarySortOrder,
+                watchedFolderUris = prefs[Keys.WATCHED_FOLDER_URIS] ?: defaults.watchedFolderUris
             )
         }
 
@@ -135,7 +143,11 @@ class ReaderPreferencesDataStore @Inject constructor(
                 ),
                 epubLineSpacingMultiplier = clampEpubLineSpacing(
                     mutablePrefs[Keys.EPUB_LINE_SPACING_MULTIPLIER] ?: defaults.epubLineSpacingMultiplier
-                )
+                ),
+                librarySortOrder = mutablePrefs[Keys.LIBRARY_SORT_ORDER]
+                    ?.let { raw -> LibrarySortOrder.entries.firstOrNull { it.name == raw } }
+                    ?: defaults.librarySortOrder,
+                watchedFolderUris = mutablePrefs[Keys.WATCHED_FOLDER_URIS] ?: defaults.watchedFolderUris
             )
             val updated = transform(current)
             mutablePrefs[Keys.GLOBAL_THEME] = updated.globalTheme.name
@@ -157,6 +169,8 @@ class ReaderPreferencesDataStore @Inject constructor(
             mutablePrefs[Keys.SPLIT_MANGA_SPREADS] = updated.splitMangaSpreads
             mutablePrefs[Keys.EPUB_FONT_SIZE_SP] = clampEpubFontSize(updated.epubFontSizeSp)
             mutablePrefs[Keys.EPUB_LINE_SPACING_MULTIPLIER] = clampEpubLineSpacing(updated.epubLineSpacingMultiplier)
+            mutablePrefs[Keys.LIBRARY_SORT_ORDER] = updated.librarySortOrder.name
+            mutablePrefs[Keys.WATCHED_FOLDER_URIS] = updated.watchedFolderUris
         }
     }
 
@@ -230,6 +244,31 @@ class ReaderPreferencesDataStore @Inject constructor(
 
     suspend fun setEpubLineSpacingMultiplier(multiplier: Float) {
         dataStore.edit { it[Keys.EPUB_LINE_SPACING_MULTIPLIER] = clampEpubLineSpacing(multiplier) }
+    }
+
+    suspend fun setLibrarySortOrder(order: LibrarySortOrder) {
+        dataStore.edit { it[Keys.LIBRARY_SORT_ORDER] = order.name }
+    }
+
+    suspend fun addWatchedFolderUri(uriString: String) {
+        if (uriString.isBlank()) return
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.WATCHED_FOLDER_URIS] ?: emptySet()
+            prefs[Keys.WATCHED_FOLDER_URIS] = current + uriString
+        }
+    }
+
+    suspend fun removeWatchedFolderUri(uriString: String) {
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.WATCHED_FOLDER_URIS] ?: emptySet()
+            prefs[Keys.WATCHED_FOLDER_URIS] = current - uriString
+        }
+    }
+
+    suspend fun clearWatchedFolderUris() {
+        dataStore.edit { prefs ->
+            prefs.remove(Keys.WATCHED_FOLDER_URIS)
+        }
     }
 
     private fun clampPaperGrainOpacity(opacity: Float): Float =

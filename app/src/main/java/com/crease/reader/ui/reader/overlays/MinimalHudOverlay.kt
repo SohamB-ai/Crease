@@ -1,8 +1,10 @@
 package com.crease.reader.ui.reader.overlays
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,18 +19,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -62,6 +72,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -76,11 +87,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -88,7 +101,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,10 +116,62 @@ import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.engine.epub.EpubLayoutSpec
 import com.crease.reader.engine.visual.BlueLightMatrixFactory
 import com.crease.reader.ui.theme.CreaseColorTokens
+import com.crease.reader.ui.theme.CreaseDarkColorScheme
+import com.crease.reader.ui.theme.CreaseExtendedColors
+import com.crease.reader.ui.theme.CreaseLightColorScheme
 import com.crease.reader.ui.theme.CreaseTheme
+import com.crease.reader.ui.theme.DarkCreaseExtendedColors
 import com.crease.reader.ui.theme.FormatColorPair
+import com.crease.reader.ui.theme.LightCreaseExtendedColors
+import com.crease.reader.ui.theme.LocalCreaseColors
+import com.crease.reader.ui.theme.NotoSans
 import com.crease.reader.ui.theme.TactileSurface
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+
+private val OledHudSurfaceColor = Color(0xFF1C1B1A)
+private val OledHudElevatedColor = Color(0xFF282624)
+private val OledHudInkColor = Color(0xFFE8E2D8)
+private val OledHudMutedInkColor = Color(0xFFB5ABA0)
+
+private val OledHudColorScheme = CreaseDarkColorScheme.copy(
+    background = OledHudSurfaceColor,
+    surface = OledHudSurfaceColor,
+    onBackground = OledHudInkColor,
+    onSurface = OledHudInkColor,
+    onSurfaceVariant = OledHudMutedInkColor,
+    outline = OledHudInkColor
+)
+
+private val OledHudExtendedColors: CreaseExtendedColors = DarkCreaseExtendedColors.copy(
+    paperElevated = OledHudElevatedColor,
+    tactileInk = OledHudInkColor,
+    subtleBorder = Color(0xFF47413B),
+    progressTrack = Color(0xFF332F2B),
+    warmHighlight = Color(0xFF382D24),
+    heroApricot = Color(0xFF2E251C),
+    bookFormat = DarkCreaseExtendedColors.bookFormat.copy(onContainer = OledHudInkColor),
+    mangaFormat = DarkCreaseExtendedColors.mangaFormat.copy(onContainer = OledHudInkColor),
+    manhwaFormat = DarkCreaseExtendedColors.manhwaFormat.copy(onContainer = OledHudInkColor),
+    periwinkleFormat = DarkCreaseExtendedColors.periwinkleFormat.copy(onContainer = OledHudInkColor)
+)
+
+@Composable
+private fun ReaderHudThemeWrapper(
+    activeTheme: ReaderTheme,
+    content: @Composable () -> Unit
+) {
+    val isNight = activeTheme == ReaderTheme.OLED_CHARCOAL
+    val scheme = if (isNight) OledHudColorScheme else CreaseLightColorScheme
+    val extended = if (isNight) OledHudExtendedColors else LightCreaseExtendedColors
+
+    CompositionLocalProvider(LocalCreaseColors provides extended) {
+        MaterialTheme(
+            colorScheme = scheme,
+            content = content
+        )
+    }
+}
 
 /**
  * Floating tactile pill top bar for the minimal Reader HUD (`03_reader_hud`).
@@ -120,6 +184,7 @@ fun ReaderTopHudBar(
     onNavigateBack: () -> Unit,
     onToggleBookmark: () -> Unit,
     modifier: Modifier = Modifier,
+    activeTheme: ReaderTheme = ReaderTheme.WARM_CREAM,
     isRibbonOnCurrentPage: Boolean = false,
     isSanctuaryEnabled: Boolean = false,
     isSanctuaryActive: Boolean = false,
@@ -128,147 +193,153 @@ fun ReaderTopHudBar(
 ) {
     val swallowInteraction = remember { MutableInteractionSource() }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-    ) {
-        TactileSurface(
-            containerColor = MaterialTheme.colorScheme.background,
-            shape = CircleShape,
-            cornerRadius = 32.dp,
-            shadowOffset = 3.dp,
-            borderWidth = 1.5.dp,
-            modifier = Modifier
+    ReaderHudThemeWrapper(activeTheme = activeTheme) {
+        Box(
+            modifier = modifier
                 .fillMaxWidth()
-                .clickable(
-                    interactionSource = swallowInteraction,
-                    indication = null,
-                    onClick = {}
+                .windowInsetsPadding(
+                    WindowInsets.statusBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                 )
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            Row(
+            TactileSurface(
+                containerColor = MaterialTheme.colorScheme.background,
+                shape = CircleShape,
+                cornerRadius = 32.dp,
+                shadowOffset = 3.dp,
+                borderWidth = 1.5.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .clickable(
+                        interactionSource = swallowInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
             ) {
-                TactileSurface(
-                    containerColor = CreaseTheme.colors.paperElevated,
-                    shape = CircleShape,
-                    cornerRadius = 20.dp,
-                    shadowOffset = 2.dp,
-                    borderWidth = 1.5.dp,
-                    modifier = Modifier.size(40.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .clickable(onClick = onNavigateBack),
-                        contentAlignment = Alignment.Center
+                    TactileSurface(
+                        containerColor = CreaseTheme.colors.paperElevated,
+                        shape = CircleShape,
+                        cornerRadius = 20.dp,
+                        shadowOffset = 2.dp,
+                        borderWidth = 1.5.dp,
+                        modifier = Modifier.size(40.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to Bookshelf",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .clickable(onClick = onNavigateBack),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to Bookshelf",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
-                }
 
-                Text(
-                    text = title.ifBlank { "Untitled" },
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                    Text(
+                        text = title.ifBlank { "Untitled" },
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
 
-                val sanctuaryLit = isSanctuaryEnabled && isSanctuaryActive
-                TactileSurface(
-                    containerColor = when {
-                        sanctuaryLit -> CreaseTheme.colors.periwinkleFormat.accent
-                        isSanctuaryEnabled -> CreaseTheme.colors.periwinkleFormat.container
-                        else -> CreaseTheme.colors.paperElevated
-                    },
-                    shape = CircleShape,
-                    cornerRadius = 20.dp,
-                    shadowOffset = 2.dp,
-                    borderWidth = 1.5.dp,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .clickable(onClick = onToggleSanctuary),
-                        contentAlignment = Alignment.Center
+                    val sanctuaryLit = isSanctuaryEnabled && isSanctuaryActive
+                    TactileSurface(
+                        containerColor = when {
+                            sanctuaryLit -> CreaseTheme.colors.periwinkleFormat.accent
+                            isSanctuaryEnabled -> CreaseTheme.colors.periwinkleFormat.container
+                            else -> CreaseTheme.colors.paperElevated
+                        },
+                        shape = CircleShape,
+                        cornerRadius = 20.dp,
+                        shadowOffset = 2.dp,
+                        borderWidth = 1.5.dp,
+                        modifier = Modifier.size(40.dp)
                     ) {
-                        Icon(
-                            imageVector = if (sanctuaryLit || isSanctuaryEnabled) {
-                                Icons.Rounded.NightsStay
-                            } else {
-                                Icons.Outlined.NightsStay
-                            },
-                            contentDescription = if (sanctuaryLit) {
-                                "Reading Sanctuary active. Tap to disable."
-                            } else {
-                                "Toggle Reading Sanctuary DND"
-                            },
-                            tint = when {
-                                sanctuaryLit -> Color.White
-                                isSanctuaryEnabled -> CreaseTheme.colors.periwinkleFormat.onContainer
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.size(19.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .clickable(onClick = onToggleSanctuary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (sanctuaryLit || isSanctuaryEnabled) {
+                                    Icons.Rounded.NightsStay
+                                } else {
+                                    Icons.Outlined.NightsStay
+                                },
+                                contentDescription = if (sanctuaryLit) {
+                                    "Reading Sanctuary active. Tap to disable."
+                                } else {
+                                    "Toggle Reading Sanctuary DND"
+                                },
+                                tint = when {
+                                    sanctuaryLit -> Color.White
+                                    isSanctuaryEnabled -> CreaseTheme.colors.periwinkleFormat.onContainer
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
-                }
 
-                TactileSurface(
-                    containerColor = when {
-                        isRibbonOnCurrentPage -> CreaseColorTokens.RibbonRed
-                        isBookmarked -> MaterialTheme.colorScheme.primary
-                        else -> CreaseTheme.colors.paperElevated
-                    },
-                    shape = CircleShape,
-                    cornerRadius = 20.dp,
-                    shadowOffset = 2.dp,
-                    borderWidth = 1.5.dp,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .combinedClickable(
-                                onClick = onToggleBookmark,
-                                onLongClick = onOpenBookmarksSheet
-                            ),
-                        contentAlignment = Alignment.Center
+                    TactileSurface(
+                        containerColor = when {
+                            isRibbonOnCurrentPage -> CreaseColorTokens.RibbonRed
+                            isBookmarked -> MaterialTheme.colorScheme.primary
+                            else -> CreaseTheme.colors.paperElevated
+                        },
+                        shape = CircleShape,
+                        cornerRadius = 20.dp,
+                        shadowOffset = 2.dp,
+                        borderWidth = 1.5.dp,
+                        modifier = Modifier.size(40.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isBookmarked || isRibbonOnCurrentPage) {
-                                Icons.Rounded.Bookmark
-                            } else {
-                                Icons.Rounded.BookmarkBorder
-                            },
-                            contentDescription = if (isBookmarked || isRibbonOnCurrentPage) {
-                                "Remove bookmark. Long press for all bookmarks."
-                            } else {
-                                "Bookmark page. Long press for all bookmarks."
-                            },
-                            tint = when {
-                                isRibbonOnCurrentPage -> Color.White
-                                isBookmarked -> MaterialTheme.colorScheme.onPrimary
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    onClick = onToggleBookmark,
+                                    onLongClick = onOpenBookmarksSheet
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isBookmarked || isRibbonOnCurrentPage) {
+                                    Icons.Rounded.Bookmark
+                                } else {
+                                    Icons.Rounded.BookmarkBorder
+                                },
+                                contentDescription = if (isBookmarked || isRibbonOnCurrentPage) {
+                                    "Remove bookmark. Long press for all bookmarks."
+                                } else {
+                                    "Bookmark page. Long press for all bookmarks."
+                                },
+                                tint = when {
+                                    isRibbonOnCurrentPage -> Color.White
+                                    isBookmarked -> MaterialTheme.colorScheme.onPrimary
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -319,7 +390,8 @@ fun ReaderBottomControlSheet(
     epubFontSizeSp: Float = EpubLayoutSpec.DEFAULT_FONT_SIZE_SP,
     epubLineSpacingMultiplier: Float = EpubLayoutSpec.DEFAULT_LINE_SPACING,
     onAdjustEpubFontSize: (Float) -> Unit = {},
-    onCycleEpubLineSpacing: () -> Unit = {}
+    onCycleEpubLineSpacing: () -> Unit = {},
+    onLoadScrubberThumbnail: (suspend (Int) -> Bitmap?)? = null
 ) {
     val swallowInteraction = remember { MutableInteractionSource() }
     val maxPageIndex = (pageCount - 1).coerceAtLeast(0)
@@ -352,32 +424,38 @@ fun ReaderBottomControlSheet(
             .coerceIn(0, 100)
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        TactileSurface(
-            containerColor = MaterialTheme.colorScheme.background,
-            shape = RoundedCornerShape(26.dp),
-            cornerRadius = 26.dp,
-            shadowOffset = 4.dp,
-            borderWidth = 1.5.dp,
-            modifier = Modifier
+    ReaderHudThemeWrapper(activeTheme = activeTheme) {
+        Box(
+            modifier = modifier
                 .fillMaxWidth()
-                .clickable(
-                    interactionSource = swallowInteraction,
-                    indication = null,
-                    onClick = {}
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
                 )
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            Column(
+            TactileSurface(
+                containerColor = MaterialTheme.colorScheme.background,
+                shape = RoundedCornerShape(26.dp),
+                cornerRadius = 26.dp,
+                shadowOffset = 4.dp,
+                borderWidth = 1.5.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .clickable(
+                        interactionSource = swallowInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
                 // Top section: Page label + chunky scrubber with floating Tangerine bubble
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val etaSuffix = estimatedTimeLeft?.let { " • $it" }.orEmpty()
@@ -448,6 +526,8 @@ fun ReaderBottomControlSheet(
                         displayPage = displayPage,
                         pageCount = pageCount,
                         fraction = displayFraction,
+                        isScrubbing = isScrubbing,
+                        onLoadThumbnail = onLoadScrubberThumbnail,
                         onScrubFractionChange = { newFraction ->
                             if (pageCount <= 0) return@TactilePageScrubber
                             if (!isScrubbing) {
@@ -508,7 +588,7 @@ fun ReaderBottomControlSheet(
                                 Text(
                                     text = "${clampedKelvin}K",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = FontFamily.SansSerif,
+                                        fontFamily = NotoSans,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp
                                     ),
@@ -538,7 +618,7 @@ fun ReaderBottomControlSheet(
                                         Text(
                                             text = "Sunset",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = FontFamily.SansSerif,
+                                                fontFamily = NotoSans,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 10.sp
                                             ),
@@ -589,7 +669,7 @@ fun ReaderBottomControlSheet(
                                     Text(
                                         text = "This Book Only",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = FontFamily.SansSerif,
+                                            fontFamily = NotoSans,
                                             fontWeight = if (isUsingBookOverride) {
                                                 FontWeight.Bold
                                             } else {
@@ -781,6 +861,7 @@ fun ReaderBottomControlSheet(
                 }
             }
         }
+        }
     }
 }
 
@@ -828,6 +909,8 @@ private fun TactilePageScrubber(
     displayPage: Int,
     pageCount: Int,
     fraction: Float,
+    isScrubbing: Boolean,
+    onLoadThumbnail: (suspend (Int) -> Bitmap?)?,
     onScrubFractionChange: (Float) -> Unit,
     onScrubFinished: () -> Unit
 ) {
@@ -835,6 +918,21 @@ private fun TactilePageScrubber(
     val thumbDiameter = 26.dp
     val thumbRadiusPx = with(density) { (thumbDiameter / 2).toPx() }
     var bubbleWidthPx by remember { mutableIntStateOf(0) }
+    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(isScrubbing, displayPage, onLoadThumbnail) {
+        if (!isScrubbing || onLoadThumbnail == null || pageCount <= 0) {
+            if (!isScrubbing) {
+                previewBitmap = null
+            }
+            return@LaunchedEffect
+        }
+        delay(45L)
+        val loaded = runCatching { onLoadThumbnail(displayPage) }.getOrNull()
+        if (loaded != null && !loaded.isRecycled) {
+            previewBitmap = loaded
+        }
+    }
 
     val borderInk = CreaseTheme.colors.tactileInk
     val trackBg = CreaseTheme.colors.progressTrack
@@ -874,35 +972,84 @@ private fun TactilePageScrubber(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Floating Tangerine page-number bubble tracking the thumb
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(30.dp)
-            ) {
-                TactileSurface(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    shape = CircleShape,
-                    cornerRadius = 15.dp,
-                    shadowOffset = 2.dp,
-                    borderWidth = 1.5.dp,
-                    modifier = Modifier
-                        .offset { IntOffset(x = bubbleOffsetX, y = 0) }
-                        .defaultMinSize(minWidth = 36.dp)
-                        .onSizeChanged { bubbleWidthPx = it.width }
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                        contentAlignment = Alignment.Center
+            val activePreview = previewBitmap?.takeIf { !it.isRecycled }
+            if (isScrubbing && onLoadThumbnail != null && activePreview != null) {
+                // Live rounded thumbnail preview card + page number badge anchored above thumb
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    TactileSurface(
+                        containerColor = CreaseTheme.colors.paperElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        cornerRadius = 12.dp,
+                        shadowOffset = 3.dp,
+                        borderWidth = 1.5.dp,
+                        modifier = Modifier
+                            .offset { IntOffset(x = bubbleOffsetX, y = 0) }
+                            .onSizeChanged { bubbleWidthPx = it.width }
                     ) {
-                        Text(
-                            text = if (pageCount <= 0) "0" else "${displayPage + 1}",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            maxLines = 1
-                        )
+                        Column(
+                            modifier = Modifier.padding(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val imageBitmap = remember(activePreview) { activePreview.asImageBitmap() }
+                            Image(
+                                bitmap = imageBitmap,
+                                contentDescription = "Preview of page ${displayPage + 1}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 64.dp, height = 88.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, borderInk, RoundedCornerShape(8.dp))
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                border = BorderStroke(1.dp, borderInk)
+                            ) {
+                                Text(
+                                    text = "${displayPage + 1}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Floating Tangerine page-number bubble tracking the thumb
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(30.dp)
+                ) {
+                    TactileSurface(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        shape = CircleShape,
+                        cornerRadius = 15.dp,
+                        shadowOffset = 2.dp,
+                        borderWidth = 1.5.dp,
+                        modifier = Modifier
+                            .offset { IntOffset(x = bubbleOffsetX, y = 0) }
+                            .defaultMinSize(minWidth = 36.dp)
+                            .onSizeChanged { bubbleWidthPx = it.width }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (pageCount <= 0) "0" else "${displayPage + 1}",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

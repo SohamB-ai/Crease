@@ -397,7 +397,7 @@ class SpreadSplittingDocumentEngine(
     }
 
     companion object {
-        private const val MAX_FULL_SPREAD_WIDTH_PX = 2880
-        private const val MAX_HALF_HEIGHT_PX = 4096
+        private const val MAX_FULL_SPREAD_WIDTH_PX = 2160
+        private const val MAX_HALF_HEIGHT_PX = 3072
     }
 }
