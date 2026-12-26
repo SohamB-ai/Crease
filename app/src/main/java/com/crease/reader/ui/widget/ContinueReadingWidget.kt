@@ -139,11 +139,12 @@ private fun ContinueReadingWidgetContent(
     context: Context,
     snapshot: WidgetBookSnapshot?
 ) {
-    val inkColor = ColorProvider(Color(0xFF231D1A))
-    val creamColor = ColorProvider(Color(0xFFFFFBF2))
-    val apricotColor = ColorProvider(Color(0xFFFFE9CC))
-    val secondaryInk = ColorProvider(Color(0xFF6B5E57))
-    val tangerine = ColorProvider(Color(0xFFFF6B4A))
+    val inkColor = ColorProvider(Color(0xFF1E172A))
+    val creamColor = ColorProvider(Color(0xFFFCF9FF))
+    val apricotColor = ColorProvider(Color(0xFFEFE6FF))
+    val secondaryInk = ColorProvider(Color(0xFF5D5370))
+    val purpleAccent = ColorProvider(Color(0xFFC2A8FF))
+    val purpleOnAccent = ColorProvider(Color(0xFF1E172A))
 
     val targetIntent = if (snapshot != null) {
         Intent(context, MainActivity::class.java).apply {
@@ -369,14 +370,14 @@ private fun ContinueReadingWidgetContent(
                             ) {
                                 Box(
                                     modifier = GlanceModifier
-                                        .background(tangerine)
+                                        .background(purpleAccent)
                                         .cornerRadius(99.dp)
                                         .padding(horizontal = 9.dp, vertical = 3.dp)
                                 ) {
                                     Text(
                                         text = "Read →",
                                         style = TextStyle(
-                                            color = inkColor,
+                                            color = purpleOnAccent,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold
                                         ),

@@ -8,13 +8,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 
 internal val CreaseLightColorScheme = lightColorScheme(
-    primary = CreaseColorTokens.TangerinePrimary,
-    onPrimary = CreaseColorTokens.TangerineOnPrimary,
-    primaryContainer = CreaseColorTokens.TerracottaTint,
-    onPrimaryContainer = CreaseColorTokens.TerracottaInk,
-    secondary = CreaseColorTokens.WarmUmber,
+    primary = CreaseColorTokens.PurplePrimary,
+    onPrimary = CreaseColorTokens.PurpleOnPrimary,
+    primaryContainer = CreaseColorTokens.LavenderTint,
+    onPrimaryContainer = CreaseColorTokens.LavenderInk,
+    secondary = CreaseColorTokens.PlumMuted,
     onSecondary = CreaseColorTokens.PaperSheetElevated,
-    secondaryContainer = CreaseColorTokens.WarmUmberTint,
+    secondaryContainer = CreaseColorTokens.PlumTint,
     onSecondaryContainer = CreaseColorTokens.InkCharcoal,
     tertiary = CreaseColorTokens.BookMarigold,
     onTertiary = CreaseColorTokens.InkCharcoal,
@@ -38,13 +38,13 @@ internal val CreaseLightColorScheme = lightColorScheme(
 )
 
 internal val CreaseDarkColorScheme = darkColorScheme(
-    primary = CreaseColorTokens.NightTangerine,
-    onPrimary = CreaseColorTokens.NightOnTangerine,
-    primaryContainer = CreaseColorTokens.NightTerracottaContainer,
-    onPrimaryContainer = CreaseColorTokens.NightOnTerracottaContainer,
-    secondary = CreaseColorTokens.NightWarmUmber,
+    primary = CreaseColorTokens.NightPurple,
+    onPrimary = CreaseColorTokens.NightOnPurple,
+    primaryContainer = CreaseColorTokens.NightLavenderContainer,
+    onPrimaryContainer = CreaseColorTokens.NightOnLavenderContainer,
+    secondary = CreaseColorTokens.NightPlumMuted,
     onSecondary = CreaseColorTokens.NightPaper,
-    secondaryContainer = CreaseColorTokens.NightWarmUmberContainer,
+    secondaryContainer = CreaseColorTokens.NightPlumContainer,
     onSecondaryContainer = CreaseColorTokens.NightInk,
     tertiary = CreaseColorTokens.BookMarigoldDark,
     onTertiary = CreaseColorTokens.NightPaper,

@@ -148,7 +148,8 @@ class ReaderViewModel @Inject constructor(
     private data class PendingKelvinSave(
         val bookId: String?,
         val kelvin: Int,
-        val isBookOverride: Boolean
+        val isBookOverride: Boolean,
+        val disableAutoSunsetWarmth: Boolean = false
     )
 
     private val route = savedStateHandle.toRoute<CreaseDestination.Reader>()
@@ -660,7 +661,8 @@ class ReaderViewModel @Inject constructor(
         val pending = PendingKelvinSave(
             bookId = if (useBookOverride) state.book?.id else null,
             kelvin = clamped,
-            isBookOverride = useBookOverride
+            isBookOverride = useBookOverride,
+            disableAutoSunsetWarmth = !useBookOverride && state.preferences.autoSunsetWarmth
         )
         pendingKelvinSave = pending
 
@@ -1218,7 +1220,14 @@ class ReaderViewModel @Inject constructor(
             state.book
         }
         val effectivePrefs = if (pending != null && !pending.isBookOverride) {
-            state.preferences.copy(kelvinTemperature = pending.kelvin)
+            state.preferences.copy(
+                kelvinTemperature = pending.kelvin,
+                autoSunsetWarmth = if (pending.disableAutoSunsetWarmth) {
+                    false
+                } else {
+                    state.preferences.autoSunsetWarmth
+                }
+            )
         } else {
             state.preferences
         }
@@ -1241,6 +1250,13 @@ class ReaderViewModel @Inject constructor(
         if (pending.isBookOverride) {
             val targetBookId = pending.bookId ?: return
             bookRepository.updateBookKelvinOverride(targetBookId, pending.kelvin)
+        } else if (pending.disableAutoSunsetWarmth) {
+            preferencesDataStore.updatePreferences { prefs ->
+                prefs.copy(
+                    kelvinTemperature = pending.kelvin,
+                    autoSunsetWarmth = false
+                )
+            }
         } else {
             preferencesDataStore.setKelvinTemperature(pending.kelvin)
         }

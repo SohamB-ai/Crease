@@ -9,24 +9,24 @@ import com.crease.reader.domain.model.ReadingMode
  * Editorial & tactile stationery color tokens for Crease light and dark themes.
  */
 object CreaseColorTokens {
-    // Light — Warm Cream Stationery & Tactile Accents (aligned with Stitch mockups)
-    val CreamPaper = Color(0xFFFFFBF2)
+    // Light — Airy Paper Stationery & Soft Light-Purple Accents
+    val CreamPaper = Color(0xFFFCF9FF)
     val PaperSheetElevated = Color(0xFFFFFFFF)
-    val PaperSurfaceLow = Color(0xFFF7EFE0)
-    val PaperSurfaceContainer = Color(0xFFF2E8D5)
-    val PaperSurfaceHigh = Color(0xFFE7DAC2)
-    val InkCharcoal = Color(0xFF231D1A)
-    val InkSecondary = Color(0xFF6B5E57)
-    val InkMuted = Color(0xFF8C7E75)
-    val TangerinePrimary = Color(0xFFFF6B4A)
-    val TangerineOnPrimary = Color(0xFF231D1A)
-    val TerracottaTint = Color(0xFFFFE9CC)
-    val TerracottaInk = Color(0xFF4A2316)
-    val HeroApricot = Color(0xFFFFE9CC)
-    val WarmUmber = Color(0xFF7D6E5D)
-    val WarmUmberTint = Color(0xFFEBE1D2)
-    val SoftStoneBorder = Color(0xFFDCD0BE)
-    val ProgressTrackLight = Color(0xFFF2E8D5)
+    val PaperSurfaceLow = Color(0xFFF7F2FF)
+    val PaperSurfaceContainer = Color(0xFFF1EAFF)
+    val PaperSurfaceHigh = Color(0xFFE7DBFF)
+    val InkCharcoal = Color(0xFF1E172A)
+    val InkSecondary = Color(0xFF5D5370)
+    val InkMuted = Color(0xFF847A96)
+    val PurplePrimary = Color(0xFFC2A8FF)
+    val PurpleOnPrimary = Color(0xFF1E172A)
+    val LavenderTint = Color(0xFFEFE6FF)
+    val LavenderInk = Color(0xFF28194D)
+    val HeroLavender = Color(0xFFEFE6FF)
+    val PlumMuted = Color(0xFF7B6F94)
+    val PlumTint = Color(0xFFEDE6FA)
+    val SoftStoneBorder = Color(0xFFDDD2F2)
+    val ProgressTrackLight = Color(0xFFF0E9FF)
     val RibbonRed = Color(0xFFE63946)
 
     // Format Accent Colors (Light)
@@ -36,29 +36,29 @@ object CreaseColorTokens {
     val MangaBgLight = Color(0xFFFFE3EB)
     val ManhwaMint = Color(0xFF1FC28B)
     val ManhwaBgLight = Color(0xFFDCF8EE)
-    val PeriwinkleAccent = Color(0xFF6C63FF)
-    val PeriwinkleBgLight = Color(0xFFEAE8FF)
+    val PeriwinkleAccent = Color(0xFF8C7DFF)
+    val PeriwinkleBgLight = Color(0xFFF0EDFF)
 
     val EditorialError = Color(0xFFB83A2E)
     val EditorialErrorContainer = Color(0xFFFADCD9)
 
-    // Dark — Night Charcoal & Muted Tactile Paper
-    val NightPaper = Color(0xFF141311)
-    val NightSurface = Color(0xFF1D1A17)
-    val NightSurfaceContainer = Color(0xFF26221E)
-    val NightSurfaceHigh = Color(0xFF302B26)
-    val NightInk = Color(0xFFEDE6D8)
-    val NightInkSecondary = Color(0xFFB5ABA0)
-    val NightInkMuted = Color(0xFF7F766C)
-    val NightTangerine = Color(0xFFFF7F62)
-    val NightOnTangerine = Color(0xFF1D120E)
-    val NightTerracottaContainer = Color(0xFF4B2B1F)
-    val NightOnTerracottaContainer = Color(0xFFFFE2D8)
-    val NightHeroApricot = Color(0xFF2E2419)
-    val NightWarmUmber = Color(0xFFA69684)
-    val NightWarmUmberContainer = Color(0xFF332D26)
-    val NightStoneBorder = Color(0xFF423B34)
-    val ProgressTrackDark = Color(0xFF352F29)
+    // Dark — Neutral Charcoal Paper & Soft Light-Purple Accents
+    val NightPaper = Color(0xFF141318)
+    val NightSurface = Color(0xFF1D1B22)
+    val NightSurfaceContainer = Color(0xFF26232D)
+    val NightSurfaceHigh = Color(0xFF312D3A)
+    val NightInk = Color(0xFFF0ECF7)
+    val NightInkSecondary = Color(0xFFB9B0CC)
+    val NightInkMuted = Color(0xFF847B99)
+    val NightPurple = Color(0xFFD0BCFF)
+    val NightOnPurple = Color(0xFF21153D)
+    val NightLavenderContainer = Color(0xFF3D3259)
+    val NightOnLavenderContainer = Color(0xFFF2EAFF)
+    val NightHeroLavender = Color(0xFF282138)
+    val NightPlumMuted = Color(0xFFA79BC2)
+    val NightPlumContainer = Color(0xFF342E45)
+    val NightStoneBorder = Color(0xFF453E57)
+    val ProgressTrackDark = Color(0xFF363047)
 
     // Format Accent Colors (Dark)
     val BookMarigoldDark = Color(0xFFFFC436)
@@ -113,8 +113,8 @@ val LightCreaseExtendedColors = CreaseExtendedColors(
     tactileInk = CreaseColorTokens.InkCharcoal,
     inkMuted = CreaseColorTokens.InkMuted,
     spineRule = CreaseColorTokens.PaperSurfaceHigh,
-    warmHighlight = CreaseColorTokens.TerracottaTint,
-    heroApricot = CreaseColorTokens.HeroApricot,
+    warmHighlight = CreaseColorTokens.LavenderTint,
+    heroApricot = CreaseColorTokens.HeroLavender,
     progressTrack = CreaseColorTokens.ProgressTrackLight,
     ribbonRed = CreaseColorTokens.RibbonRed,
     bookFormat = FormatColorPair(
@@ -145,8 +145,8 @@ val DarkCreaseExtendedColors = CreaseExtendedColors(
     tactileInk = CreaseColorTokens.NightStoneBorder,
     inkMuted = CreaseColorTokens.NightInkMuted,
     spineRule = CreaseColorTokens.NightSurfaceHigh,
-    warmHighlight = CreaseColorTokens.NightTerracottaContainer,
-    heroApricot = CreaseColorTokens.NightHeroApricot,
+    warmHighlight = CreaseColorTokens.NightLavenderContainer,
+    heroApricot = CreaseColorTokens.NightHeroLavender,
     progressTrack = CreaseColorTokens.ProgressTrackDark,
     ribbonRed = CreaseColorTokens.RibbonRed,
     bookFormat = FormatColorPair(

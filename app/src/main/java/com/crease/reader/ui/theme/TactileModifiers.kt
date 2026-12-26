@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -84,7 +85,7 @@ fun CreaseAppIconBadge(
     contentDescription: String? = null
 ) {
     TactileSurface(
-        containerColor = CreaseTheme.colors.bookFormat.accent,
+        containerColor = MaterialTheme.colorScheme.primary,
         shape = RoundedCornerShape(cornerRadius),
         cornerRadius = cornerRadius,
         shadowOffset = shadowOffset,

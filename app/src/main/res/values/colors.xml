@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="crease_paper_light">#FFFBF2</color>
-    <color name="crease_paper_dark">#141311</color>
+    <color name="crease_paper_light">#FCF9FF</color>
+    <color name="crease_paper_dark">#141318</color>
 </resources>

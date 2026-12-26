@@ -80,6 +80,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -150,8 +151,8 @@ private val OledHudExtendedColors: CreaseExtendedColors = DarkCreaseExtendedColo
     tactileInk = OledHudInkColor,
     subtleBorder = Color(0xFF47413B),
     progressTrack = Color(0xFF332F2B),
-    warmHighlight = Color(0xFF382D24),
-    heroApricot = Color(0xFF2E251C),
+    warmHighlight = Color(0xFF3B3154),
+    heroApricot = Color(0xFF2B233D),
     bookFormat = DarkCreaseExtendedColors.bookFormat.copy(onContainer = OledHudInkColor),
     mangaFormat = DarkCreaseExtendedColors.mangaFormat.copy(onContainer = OledHudInkColor),
     manhwaFormat = DarkCreaseExtendedColors.manhwaFormat.copy(onContainer = OledHudInkColor),
@@ -911,9 +912,9 @@ fun ReaderProgressHairline(
         CreaseTheme.colors.progressTrack.copy(alpha = 0.8f)
     }
     val fillColor = if (isNight) {
-        Color(0xFF706052)
+        Color(0xFFA792DB)
     } else {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
     }
 
     Canvas(
@@ -1187,17 +1188,33 @@ private fun KelvinWarmthSlider(
     val trackBrush = remember(coolBlue, warmCream, sunsetAmber) {
         Brush.horizontalGradient(listOf(coolBlue, warmCream, sunsetAmber))
     }
-    val thumbDotColor = remember(fraction) {
-        if (fraction <= 0.5f) {
-            lerp(coolBlue, warmCream, (fraction * 2f).coerceIn(0f, 1f))
-        } else {
-            lerp(warmCream, sunsetAmber, ((fraction - 0.5f) * 2f).coerceIn(0f, 1f))
-        }
-    }
 
     val density = LocalDensity.current
     val thumbDiameter = 22.dp
     val thumbRadiusPx = with(density) { (thumbDiameter / 2).toPx() }
+    val latestOnKelvinChange by rememberUpdatedState(onKelvinChange)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(fraction) }
+
+    LaunchedEffect(fraction, isDragging) {
+        if (!isDragging) {
+            dragFraction = fraction
+        }
+    }
+
+    val displayFraction = if (isDragging) dragFraction.coerceIn(0f, 1f) else fraction
+    val displayKelvin = if (isDragging) {
+        (maxKelvin - (displayFraction * kelvinSpan)).roundToInt().coerceIn(minKelvin, maxKelvin)
+    } else {
+        clampedKelvin
+    }
+    val displayDotColor = remember(displayFraction) {
+        if (displayFraction <= 0.5f) {
+            lerp(coolBlue, warmCream, (displayFraction * 2f).coerceIn(0f, 1f))
+        } else {
+            lerp(warmCream, sunsetAmber, ((displayFraction - 0.5f) * 2f).coerceIn(0f, 1f))
+        }
+    }
 
     fun fractionToKelvin(t: Float): Int =
         (maxKelvin - (t.coerceIn(0f, 1f) * kelvinSpan)).roundToInt().coerceIn(minKelvin, maxKelvin)
@@ -1217,50 +1234,67 @@ private fun KelvinWarmthSlider(
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .height(30.dp)
+                .height(44.dp)
                 .semantics {
-                    stateDescription = "${clampedKelvin}K"
+                    stateDescription = "${displayKelvin}K"
                     progressBarRangeInfo = ProgressBarRangeInfo(
-                        current = clampedKelvin.toFloat(),
+                        current = displayKelvin.toFloat(),
                         range = minKelvin.toFloat()..maxKelvin.toFloat()
                     )
                     setProgress { targetValue ->
-                        onKelvinChange(targetValue.roundToInt().coerceIn(minKelvin, maxKelvin))
+                        val targetKelvin = targetValue.roundToInt().coerceIn(minKelvin, maxKelvin)
+                        dragFraction = ((maxKelvin - targetKelvin).toFloat() / kelvinSpan.toFloat())
+                            .coerceIn(0f, 1f)
+                        latestOnKelvinChange(targetKelvin)
                         true
                     }
                 }
         ) {
             val totalWidthPx = constraints.maxWidth.toFloat()
             val usableWidthPx = (totalWidthPx - thumbRadiusPx * 2f).coerceAtLeast(1f)
-            val thumbCenterX = thumbRadiusPx + fraction * usableWidthPx
+            val thumbCenterX = thumbRadiusPx + displayFraction * usableWidthPx
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(minKelvin, maxKelvin) {
+                    .pointerInput(thumbRadiusPx, minKelvin, maxKelvin) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
-                            val downFraction = ((down.position.x - thumbRadiusPx) / usableWidthPx)
-                                .coerceIn(0f, 1f)
-                            onKelvinChange(fractionToKelvin(downFraction))
+                            val activeUsableWidth =
+                                (size.width.toFloat() - thumbRadiusPx * 2f).coerceAtLeast(1f)
+                            isDragging = true
+                            try {
+                                val downFraction = ((down.position.x - thumbRadiusPx) / activeUsableWidth)
+                                    .coerceIn(0f, 1f)
+                                dragFraction = downFraction
+                                var lastDispatchedKelvin = fractionToKelvin(downFraction)
+                                latestOnKelvinChange(lastDispatchedKelvin)
 
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                    ?: event.changes.firstOrNull()
-                                    ?: break
-                                if (!change.pressed) {
-                                    change.consume()
-                                    break
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    if (change.positionChange() != Offset.Zero) {
+                                        change.consume()
+                                        val moveFraction =
+                                            ((change.position.x - thumbRadiusPx) / activeUsableWidth)
+                                                .coerceIn(0f, 1f)
+                                        dragFraction = moveFraction
+                                        val nextKelvin = fractionToKelvin(moveFraction)
+                                        if (nextKelvin != lastDispatchedKelvin) {
+                                            lastDispatchedKelvin = nextKelvin
+                                            latestOnKelvinChange(nextKelvin)
+                                        }
+                                    }
                                 }
-                                if (change.positionChange() != Offset.Zero) {
-                                    change.consume()
-                                    val moveFraction =
-                                        ((change.position.x - thumbRadiusPx) / usableWidthPx)
-                                            .coerceIn(0f, 1f)
-                                    onKelvinChange(fractionToKelvin(moveFraction))
-                                }
+                            } finally {
+                                isDragging = false
                             }
                         }
                     },
@@ -1298,7 +1332,7 @@ private fun KelvinWarmthSlider(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(thumbDotColor)
+                                .background(displayDotColor)
                                 .border(1.dp, CreaseTheme.colors.tactileInk, CircleShape)
                         )
                     }
