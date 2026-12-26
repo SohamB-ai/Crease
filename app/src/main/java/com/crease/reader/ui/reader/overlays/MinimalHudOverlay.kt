@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -116,15 +117,16 @@ import com.crease.reader.domain.model.ReadingMode
 import com.crease.reader.engine.epub.EpubLayoutSpec
 import com.crease.reader.engine.visual.BlueLightMatrixFactory
 import com.crease.reader.ui.theme.CreaseColorTokens
+import com.crease.reader.ui.theme.BricolageGrotesque
 import com.crease.reader.ui.theme.CreaseDarkColorScheme
 import com.crease.reader.ui.theme.CreaseExtendedColors
 import com.crease.reader.ui.theme.CreaseLightColorScheme
 import com.crease.reader.ui.theme.CreaseTheme
+import com.crease.reader.ui.theme.CreaseTypography
 import com.crease.reader.ui.theme.DarkCreaseExtendedColors
 import com.crease.reader.ui.theme.FormatColorPair
 import com.crease.reader.ui.theme.LightCreaseExtendedColors
 import com.crease.reader.ui.theme.LocalCreaseColors
-import com.crease.reader.ui.theme.NotoSans
 import com.crease.reader.ui.theme.TactileSurface
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -168,6 +170,7 @@ private fun ReaderHudThemeWrapper(
     CompositionLocalProvider(LocalCreaseColors provides extended) {
         MaterialTheme(
             colorScheme = scheme,
+            typography = CreaseTypography,
             content = content
         )
     }
@@ -189,7 +192,8 @@ fun ReaderTopHudBar(
     isSanctuaryEnabled: Boolean = false,
     isSanctuaryActive: Boolean = false,
     onToggleSanctuary: () -> Unit = {},
-    onOpenBookmarksSheet: () -> Unit = {}
+    onOpenBookmarksSheet: () -> Unit = {},
+    onOpenGuide: () -> Unit = {}
 ) {
     val swallowInteraction = remember { MutableInteractionSource() }
 
@@ -257,6 +261,30 @@ fun ReaderTopHudBar(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+
+                    TactileSurface(
+                        containerColor = CreaseTheme.colors.paperElevated,
+                        shape = CircleShape,
+                        cornerRadius = 20.dp,
+                        shadowOffset = 2.dp,
+                        borderWidth = 1.5.dp,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenGuide),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                                contentDescription = "Open Pocket Guide",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
 
                     val sanctuaryLit = isSanctuaryEnabled && isSanctuaryActive
                     TactileSurface(
@@ -588,7 +616,7 @@ fun ReaderBottomControlSheet(
                                 Text(
                                     text = "${clampedKelvin}K",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = NotoSans,
+                                        fontFamily = BricolageGrotesque,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp
                                     ),
@@ -618,7 +646,7 @@ fun ReaderBottomControlSheet(
                                         Text(
                                             text = "Sunset",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = NotoSans,
+                                                fontFamily = BricolageGrotesque,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 10.sp
                                             ),
@@ -669,7 +697,7 @@ fun ReaderBottomControlSheet(
                                     Text(
                                         text = "This Book Only",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = NotoSans,
+                                            fontFamily = BricolageGrotesque,
                                             fontWeight = if (isUsingBookOverride) {
                                                 FontWeight.Bold
                                             } else {

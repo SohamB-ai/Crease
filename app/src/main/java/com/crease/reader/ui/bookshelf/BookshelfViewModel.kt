@@ -42,6 +42,7 @@ data class BookshelfUiState(
     val selectedFilter: BookshelfFilter = BookshelfFilter.ALL,
     val sortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_READ,
     val watchedFolderCount: Int = 0,
+    val hasSeenGuide: Boolean = false,
     val collections: List<BookCollection> = emptyList(),
     val collectionMemberships: List<CollectionMembership> = emptyList(),
     val selectedCollectionId: String? = null,
@@ -157,7 +158,8 @@ class BookshelfViewModel @Inject constructor(
             collections = base.collections,
             memberships = base.memberships,
             sortOrder = prefs.librarySortOrder,
-            watchedFolderCount = prefs.watchedFolderUris.size
+            watchedFolderCount = prefs.watchedFolderUris.size,
+            hasSeenGuide = prefs.hasSeenGuide
         )
     }
 
@@ -216,6 +218,7 @@ class BookshelfViewModel @Inject constructor(
             selectedFilter = local.selectedFilter,
             sortOrder = lib.sortOrder,
             watchedFolderCount = lib.watchedFolderCount,
+            hasSeenGuide = lib.hasSeenGuide,
             collections = lib.collections,
             collectionMemberships = lib.memberships,
             selectedCollectionId = activeCollectionId,
@@ -398,6 +401,12 @@ class BookshelfViewModel @Inject constructor(
     fun onSelectSortOrder(sortOrder: LibrarySortOrder) {
         viewModelScope.launch {
             preferencesDataStore.setLibrarySortOrder(sortOrder)
+        }
+    }
+
+    fun onMarkGuideSeen() {
+        viewModelScope.launch {
+            preferencesDataStore.setHasSeenGuide(true)
         }
     }
 
@@ -603,7 +612,8 @@ class BookshelfViewModel @Inject constructor(
         val collections: List<BookCollection>,
         val memberships: List<CollectionMembership>,
         val sortOrder: LibrarySortOrder,
-        val watchedFolderCount: Int
+        val watchedFolderCount: Int,
+        val hasSeenGuide: Boolean
     )
 
     companion object {

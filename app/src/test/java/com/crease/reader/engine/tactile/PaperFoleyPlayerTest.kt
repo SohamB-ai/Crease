@@ -27,8 +27,8 @@ class PaperFoleyPlayerTest {
 
     @Test
     fun clampRateAndNaturalRateStayWithinVelocityRange() {
-        assertEquals(0.90f, PaperFoleyPlayer.MIN_RATE, 0.0001f)
-        assertEquals(1.12f, PaperFoleyPlayer.MAX_RATE, 0.0001f)
+        assertEquals(0.95f, PaperFoleyPlayer.MIN_RATE, 0.0001f)
+        assertEquals(1.05f, PaperFoleyPlayer.MAX_RATE, 0.0001f)
         assertEquals(PaperFoleyPlayer.MIN_RATE, PaperFoleyPlayer.clampRate(0.5f), 0.0001f)
         assertEquals(PaperFoleyPlayer.MAX_RATE, PaperFoleyPlayer.clampRate(1.8f), 0.0001f)
         assertEquals(1.0f, PaperFoleyPlayer.clampRate(Float.NaN), 0.0001f)
@@ -40,6 +40,11 @@ class PaperFoleyPlayerTest {
             assertTrue(
                 "Expected rate $rate in [${PaperFoleyPlayer.MIN_RATE}, ${PaperFoleyPlayer.MAX_RATE}]",
                 rate in PaperFoleyPlayer.MIN_RATE..PaperFoleyPlayer.MAX_RATE
+            )
+            val playbackRate = PaperFoleyPlayer.rateForPlayback(0.5f, rng)
+            assertTrue(
+                "Expected playback rate $playbackRate in [${PaperFoleyPlayer.MIN_RATE}, ${PaperFoleyPlayer.MAX_RATE}]",
+                playbackRate in PaperFoleyPlayer.MIN_RATE..PaperFoleyPlayer.MAX_RATE
             )
         }
     }
@@ -58,17 +63,17 @@ class PaperFoleyPlayerTest {
 
     @Test
     fun rateAndVolumeScaleAndEffectiveVolumeMapLinearlyWithVelocity() {
-        assertEquals(0.90f, PaperFoleyPlayer.rateForVelocity(0f), 0.0001f)
-        assertEquals(1.01f, PaperFoleyPlayer.rateForVelocity(0.5f), 0.0001f)
-        assertEquals(1.12f, PaperFoleyPlayer.rateForVelocity(1f), 0.0001f)
+        assertEquals(0.95f, PaperFoleyPlayer.rateForVelocity(0f), 0.0001f)
+        assertEquals(1.00f, PaperFoleyPlayer.rateForVelocity(0.5f), 0.0001f)
+        assertEquals(1.05f, PaperFoleyPlayer.rateForVelocity(1f), 0.0001f)
         assertEquals(
             PaperFoleyPlayer.rateForVelocity(PaperFoleyPlayer.DEFAULT_VELOCITY),
             PaperFoleyPlayer.rateForVelocity(Float.NaN),
             0.0001f
         )
 
-        assertEquals(0.82f, PaperFoleyPlayer.volumeScaleForVelocity(0f), 0.0001f)
-        assertEquals(0.91f, PaperFoleyPlayer.volumeScaleForVelocity(0.5f), 0.0001f)
+        assertEquals(0.85f, PaperFoleyPlayer.volumeScaleForVelocity(0f), 0.0001f)
+        assertEquals(0.925f, PaperFoleyPlayer.volumeScaleForVelocity(0.5f), 0.0001f)
         assertEquals(1.00f, PaperFoleyPlayer.volumeScaleForVelocity(1f), 0.0001f)
         assertEquals(
             PaperFoleyPlayer.volumeScaleForVelocity(PaperFoleyPlayer.DEFAULT_VELOCITY),
@@ -76,9 +81,9 @@ class PaperFoleyPlayerTest {
             0.0001f
         )
 
-        assertEquals(0.82f, PaperFoleyPlayer.effectiveVolume(1.0f, 0f), 0.0001f)
+        assertEquals(0.85f, PaperFoleyPlayer.effectiveVolume(1.0f, 0f), 0.0001f)
         assertEquals(1.00f, PaperFoleyPlayer.effectiveVolume(1.0f, 1f), 0.0001f)
-        assertEquals(0.65f * 0.82f, PaperFoleyPlayer.effectiveVolume(0.65f, 0f), 0.0001f)
+        assertEquals(0.65f * 0.85f, PaperFoleyPlayer.effectiveVolume(0.65f, 0f), 0.0001f)
         assertEquals(0.65f, PaperFoleyPlayer.effectiveVolume(0.65f, 1f), 0.0001f)
         assertEquals(0f, PaperFoleyPlayer.effectiveVolume(0f, 1f), 0.0001f)
         assertEquals(0f, PaperFoleyPlayer.effectiveVolume(Float.NaN, 1f), 0.0001f)
@@ -115,7 +120,7 @@ class PaperFoleyPlayerTest {
     }
 
     @Test
-    fun foleyClipSelectorNeverRepeatsConsecutivelyAndCoversAllFiveIndices() {
+    fun foleyClipSelectorNeverRepeatsConsecutivelyAndCoversAllThreeIndices() {
         val selector = FoleyClipSelector(
             clipCount = PaperFoleyPlayer.CLIP_COUNT,
             random = Random(42)
@@ -133,7 +138,12 @@ class PaperFoleyPlayerTest {
             previous = next
         }
 
-        assertEquals(setOf(0, 1, 2, 3, 4), seen)
+        assertEquals(setOf(0, 1, 2), seen)
+
+        // Velocity-aware selection prefers brisk clip 2 for fast flicks and avoids back-to-back repeats
+        val velocitySelector = FoleyClipSelector(clipCount = 3, random = Random(7))
+        assertEquals(2, velocitySelector.nextClipIndexForVelocity(0.9f))
+        assertNotEquals(2, velocitySelector.nextClipIndexForVelocity(0.9f))
 
         val singleClipSelector = FoleyClipSelector(clipCount = 1, random = Random(1))
         repeat(10) {
@@ -144,16 +154,17 @@ class PaperFoleyPlayerTest {
     }
 
     @Test
-    fun orphanedPageTurnSoftWavIsRemovedAndFiveClipsExist() {
-        val orphaned = resolveRawWav("page_turn_soft.wav")
-        assertEquals("Orphaned page_turn_soft.wav should not remain in res/raw/", null, orphaned)
+    fun orphanedPageTurnSoftWavIsRemovedAndThreeClipsExist() {
+        assertEquals("Orphaned page_turn_soft.wav should not remain in res/raw/", null, resolveRawWav("page_turn_soft.wav"))
+        assertEquals(null, resolveRawWav("page_turn_soft_4.wav"))
+        assertEquals(null, resolveRawWav("page_turn_soft_5.wav"))
         for (i in 1..PaperFoleyPlayer.CLIP_COUNT) {
             assertNotNull("Expected res/raw/page_turn_soft_$i.wav to exist", resolveRawWav("page_turn_soft_$i.wav"))
         }
     }
 
     @Test
-    fun allFiveMultiClipPaperFoleyWavsAreDistinctNonSilentAndValid() {
+    fun allThreeMultiClipPaperFoleyWavsAreDistinctNonSilentAndValid() {
         val fileNames = (1..PaperFoleyPlayer.CLIP_COUNT).map { "page_turn_soft_$it.wav" }
         val byteContents = mutableListOf<ByteArray>()
 
@@ -183,7 +194,7 @@ class PaperFoleyPlayerTest {
 
     private fun assertValidPcmWav(bytes: ByteArray, requireDurationWindow: Boolean) {
         assertTrue("WAV file should be > 44 bytes, was ${bytes.size}", bytes.size > 44)
-        assertTrue("WAV file should be < 25KB, was ${bytes.size}", bytes.size < 25 * 1024)
+        assertTrue("WAV file should be < 100KB, was ${bytes.size}", bytes.size < 100 * 1024)
 
         val riff = String(bytes, 0, 4, Charsets.US_ASCII)
         val wave = String(bytes, 8, 4, Charsets.US_ASCII)
@@ -202,7 +213,7 @@ class PaperFoleyPlayerTest {
 
         assertEquals("Expected PCM audio format (1)", 1, audioFormat)
         assertEquals("Expected mono channel count (1)", 1, channels)
-        assertEquals("Expected 22050 Hz sample rate", 22050, sampleRate)
+        assertEquals("Expected 44100 Hz sample rate", 44100, sampleRate)
         assertEquals("Expected 16-bit PCM", 16, bitsPerSample)
         assertEquals("data", dataChunkId)
         assertEquals(bytes.size - 44, dataSize)
@@ -212,8 +223,8 @@ class PaperFoleyPlayerTest {
         val durationMs = sampleCount * 1000.0 / sampleRate
         if (requireDurationWindow) {
             assertTrue(
-                "Expected duration in [100ms, 190ms], got ${durationMs}ms",
-                durationMs in 100.0..190.0
+                "Expected duration in [650ms, 1100ms], got ${durationMs}ms",
+                durationMs in 650.0..1100.0
             )
         }
 

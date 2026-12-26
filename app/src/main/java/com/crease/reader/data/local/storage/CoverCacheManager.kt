@@ -13,6 +13,8 @@ import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import androidx.core.content.res.ResourcesCompat
+import com.crease.reader.R
 import com.crease.reader.domain.engine.PdfAccessException
 import com.crease.reader.domain.engine.PdfOpenErrorKind
 import com.crease.reader.domain.model.FileFormat
@@ -431,10 +433,17 @@ class CoverCacheManager @Inject constructor(
             }
             canvas.drawLine(28f, 0f, 28f, height.toFloat(), rulePaint)
 
+            val boldTypeface = runCatching {
+                ResourcesCompat.getFont(context, R.font.bricolage_grotesque_bold)
+            }.getOrNull() ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            val regularTypeface = runCatching {
+                ResourcesCompat.getFont(context, R.font.bricolage_grotesque_regular)
+            }.getOrNull() ?: Typeface.SANS_SERIF
+
             val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(35, 29, 26)
                 textSize = 34f
-                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                typeface = boldTypeface
             }
             val titleLayout = StaticLayout.Builder
                 .obtain(title.ifBlank { "Untitled" }, 0, title.ifBlank { "Untitled" }.length, titlePaint, width - 84)
@@ -452,7 +461,7 @@ class CoverCacheManager @Inject constructor(
                 val authorPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.rgb(107, 94, 87)
                     textSize = 20f
-                    typeface = Typeface.SERIF
+                    typeface = regularTypeface
                 }
                 val authorLayout = StaticLayout.Builder
                     .obtain(author, 0, author.length, authorPaint, width - 84)
@@ -468,7 +477,7 @@ class CoverCacheManager @Inject constructor(
             val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(107, 94, 87)
                 textSize = 16f
-                typeface = Typeface.SANS_SERIF
+                typeface = boldTypeface
             }
             canvas.drawText("EPUB", 54f, height - 42f, badgePaint)
 

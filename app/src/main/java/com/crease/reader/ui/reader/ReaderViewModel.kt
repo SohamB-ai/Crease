@@ -451,12 +451,23 @@ class ReaderViewModel @Inject constructor(
         }.getOrNull()
     }
 
+    fun onPageTurnStarted(normalizedVelocity: Float = PaperFoleyPlayer.DEFAULT_VELOCITY) {
+        val state = _uiState.value
+        if (state.book == null || state.pageCount <= 0) return
+        paperFoleyPlayer.playPageTurn(
+            enabled = state.preferences.pageTurnSoundEnabled,
+            volume = state.preferences.pageTurnSoundVolume,
+            normalizedVelocity = normalizedVelocity
+        )
+    }
+
     fun onPageSettled(
         pageIndex: Int,
         prefetchWidthPx: Int,
         bitmapConfig: Bitmap.Config,
         triggerTactile: Boolean = false,
-        normalizedVelocity: Float = PaperFoleyPlayer.DEFAULT_VELOCITY
+        normalizedVelocity: Float = PaperFoleyPlayer.DEFAULT_VELOCITY,
+        triggerSound: Boolean = false
     ) {
         val state = _uiState.value
         val activeBook = state.book ?: return
@@ -477,11 +488,13 @@ class ReaderViewModel @Inject constructor(
         recomputeEstimatedTimeLeft()
 
         if (triggerTactile) {
-            paperFoleyPlayer.playPageTurn(
-                enabled = state.preferences.pageTurnSoundEnabled,
-                volume = state.preferences.pageTurnSoundVolume,
-                normalizedVelocity = normalizedVelocity
-            )
+            if (triggerSound) {
+                paperFoleyPlayer.playPageTurn(
+                    enabled = state.preferences.pageTurnSoundEnabled,
+                    volume = state.preferences.pageTurnSoundVolume,
+                    normalizedVelocity = normalizedVelocity
+                )
+            }
             hapticFeedbackController.triggerPageSettle(
                 enabled = state.preferences.hapticsEnabled
             )

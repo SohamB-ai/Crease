@@ -135,6 +135,31 @@ class BookshelfViewModelTest {
         assertTrue(prefsStore.preferences.first().watchedFolderUris.isEmpty())
     }
 
+    @Test
+    fun hasSeenGuideDefaultsFalseAndUpdatesViaViewModel() = runTest {
+        val repo = FakeBookRepository(initialBooks = emptyList())
+        val prefsStore = ReaderPreferencesDataStore(InMemoryPreferencesDataStore())
+        val viewModel = BookshelfViewModel(
+            bookRepository = repo,
+            preferencesDataStore = prefsStore,
+            syncWatchedFoldersUseCase = SyncWatchedFoldersUseCase(prefsStore, repo),
+            estimateTimeLeftUseCase = EstimateTimeLeftUseCase()
+        )
+
+        val collectJob = backgroundScope.launch(testDispatcher) {
+            viewModel.uiState.collect {}
+        }
+
+        val initial = viewModel.uiState.first()
+        assertEquals(false, initial.hasSeenGuide)
+
+        viewModel.onMarkGuideSeen()
+        val updated = viewModel.uiState.first { it.hasSeenGuide }
+        assertTrue(updated.hasSeenGuide)
+
+        collectJob.cancel()
+    }
+
     private class InMemoryPreferencesDataStore : DataStore<Preferences> {
         private val state = MutableStateFlow(emptyPreferences())
         private val mutex = Mutex()

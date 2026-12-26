@@ -14,4 +14,7 @@ sealed interface CreaseDestination {
 
     @Serializable
     data object Settings : CreaseDestination
+
+    @Serializable
+    data object Guide : CreaseDestination
 }

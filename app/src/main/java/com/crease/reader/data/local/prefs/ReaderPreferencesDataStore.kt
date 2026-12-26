@@ -50,6 +50,7 @@ class ReaderPreferencesDataStore @Inject constructor(
         val EPUB_LINE_SPACING_MULTIPLIER = floatPreferencesKey("epub_line_spacing_multiplier")
         val LIBRARY_SORT_ORDER = stringPreferencesKey("library_sort_order")
         val WATCHED_FOLDER_URIS = stringSetPreferencesKey("watched_folder_uris")
+        val HAS_SEEN_GUIDE = booleanPreferencesKey("has_seen_guide")
     }
 
     val preferences: Flow<ReaderPreferences> = dataStore.data
@@ -101,7 +102,8 @@ class ReaderPreferencesDataStore @Inject constructor(
                 librarySortOrder = prefs[Keys.LIBRARY_SORT_ORDER]
                     ?.let { raw -> LibrarySortOrder.entries.firstOrNull { it.name == raw } }
                     ?: defaults.librarySortOrder,
-                watchedFolderUris = prefs[Keys.WATCHED_FOLDER_URIS] ?: defaults.watchedFolderUris
+                watchedFolderUris = prefs[Keys.WATCHED_FOLDER_URIS] ?: defaults.watchedFolderUris,
+                hasSeenGuide = prefs[Keys.HAS_SEEN_GUIDE] ?: defaults.hasSeenGuide
             )
         }
 
@@ -147,7 +149,8 @@ class ReaderPreferencesDataStore @Inject constructor(
                 librarySortOrder = mutablePrefs[Keys.LIBRARY_SORT_ORDER]
                     ?.let { raw -> LibrarySortOrder.entries.firstOrNull { it.name == raw } }
                     ?: defaults.librarySortOrder,
-                watchedFolderUris = mutablePrefs[Keys.WATCHED_FOLDER_URIS] ?: defaults.watchedFolderUris
+                watchedFolderUris = mutablePrefs[Keys.WATCHED_FOLDER_URIS] ?: defaults.watchedFolderUris,
+                hasSeenGuide = mutablePrefs[Keys.HAS_SEEN_GUIDE] ?: defaults.hasSeenGuide
             )
             val updated = transform(current)
             mutablePrefs[Keys.GLOBAL_THEME] = updated.globalTheme.name
@@ -171,6 +174,7 @@ class ReaderPreferencesDataStore @Inject constructor(
             mutablePrefs[Keys.EPUB_LINE_SPACING_MULTIPLIER] = clampEpubLineSpacing(updated.epubLineSpacingMultiplier)
             mutablePrefs[Keys.LIBRARY_SORT_ORDER] = updated.librarySortOrder.name
             mutablePrefs[Keys.WATCHED_FOLDER_URIS] = updated.watchedFolderUris
+            mutablePrefs[Keys.HAS_SEEN_GUIDE] = updated.hasSeenGuide
         }
     }
 
@@ -269,6 +273,10 @@ class ReaderPreferencesDataStore @Inject constructor(
         dataStore.edit { prefs ->
             prefs.remove(Keys.WATCHED_FOLDER_URIS)
         }
+    }
+
+    suspend fun setHasSeenGuide(seen: Boolean) {
+        dataStore.edit { it[Keys.HAS_SEEN_GUIDE] = seen }
     }
 
     private fun clampPaperGrainOpacity(opacity: Float): Float =

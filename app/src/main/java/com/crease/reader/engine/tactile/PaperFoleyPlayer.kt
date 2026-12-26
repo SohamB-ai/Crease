@@ -43,6 +43,39 @@ class FoleyClipSelector(
         }
     }
 
+    /**
+     * Picks the best-matching real paper-turn clip for [normalizedVelocity] while avoiding
+     * back-to-back repeats: brisk turns prefer clip 2, gentle drags prefer clips 0/1,
+     * and standard taps cycle across all available samples.
+     */
+    fun nextClipIndexForVelocity(normalizedVelocity: Float): Int {
+        if (clipCount != 3) return nextClipIndex()
+        val velocity = normalizedVelocity.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+            ?: PaperFoleyPlayer.DEFAULT_VELOCITY
+        return synchronized(lock) {
+            val prev = lastIndex
+            val next = when {
+                velocity >= 0.68f -> when (prev) {
+                    2 -> random.nextInt(2)
+                    else -> 2
+                }
+                velocity <= 0.25f -> when (prev) {
+                    0 -> 1
+                    1 -> 0
+                    else -> random.nextInt(2)
+                }
+                else -> if (prev !in 0 until clipCount) {
+                    random.nextInt(clipCount)
+                } else {
+                    val raw = random.nextInt(clipCount - 1)
+                    if (raw >= prev) raw + 1 else raw
+                }
+            }
+            lastIndex = next
+            next
+        }
+    }
+
     private companion object {
         const val NO_PRIOR_CLIP = -1
     }
@@ -91,9 +124,7 @@ class PaperFoleyPlayer @Inject constructor(
             val clipResources = intArrayOf(
                 R.raw.page_turn_soft_1,
                 R.raw.page_turn_soft_2,
-                R.raw.page_turn_soft_3,
-                R.raw.page_turn_soft_4,
-                R.raw.page_turn_soft_5
+                R.raw.page_turn_soft_3
             )
             clipResources.forEachIndexed { index, resId ->
                 val id = pool.load(context, resId, 1)
@@ -119,11 +150,12 @@ class PaperFoleyPlayer @Inject constructor(
         val safeVolume = effectiveVolume(volume, normalizedVelocity)
         if (safeVolume <= 0f) return
 
-        val preferredIndex = clipSelector.nextClipIndex()
+        val clampedVelocity = clampVelocity(normalizedVelocity)
+        val preferredIndex = clipSelector.nextClipIndexForVelocity(clampedVelocity)
         val playableSoundId = resolvePlayableSoundId(preferredIndex)
         if (playableSoundId <= 0) return
 
-        val rate = rateForVelocity(normalizedVelocity)
+        val rate = rateForPlayback(clampedVelocity)
         runCatching {
             pool.play(
                 playableSoundId,
@@ -169,13 +201,14 @@ class PaperFoleyPlayer @Inject constructor(
     }
 
     companion object {
-        const val CLIP_COUNT = 5
+        const val CLIP_COUNT = 3
         const val DEFAULT_VOLUME = 0.65f
         const val DEFAULT_VELOCITY = 0.45f
-        const val MIN_RATE = 0.90f
-        const val MAX_RATE = 1.12f
-        const val MIN_VELOCITY_VOLUME_SCALE = 0.82f
+        const val MIN_RATE = 0.95f
+        const val MAX_RATE = 1.05f
+        const val MIN_VELOCITY_VOLUME_SCALE = 0.85f
         const val MAX_VELOCITY_VOLUME_SCALE = 1.00f
+        private const val MICRO_RATE_JITTER = 0.015f
         private const val DEFAULT_MAX_SWIPE_PX_PER_SEC = 4500f
         private const val MAX_STREAMS = 3
         private const val STREAM_PRIORITY = 1
@@ -212,6 +245,16 @@ class PaperFoleyPlayer @Inject constructor(
         fun rateForVelocity(velocity: Float): Float {
             val clamped = clampVelocity(velocity)
             return clampRate(MIN_RATE + clamped * (MAX_RATE - MIN_RATE))
+        }
+
+        /**
+         * Applies a subtle organic micro-variation on top of [rateForVelocity] so consecutive
+         * page turns at the same velocity (e.g. repeated taps) remain distinct.
+         */
+        fun rateForPlayback(velocity: Float, random: Random = Random.Default): Float {
+            val base = rateForVelocity(velocity)
+            val jitter = (random.nextFloat() * 2f - 1f) * MICRO_RATE_JITTER
+            return clampRate(base + jitter)
         }
 
         /**

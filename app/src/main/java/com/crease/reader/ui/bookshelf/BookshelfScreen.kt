@@ -43,11 +43,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
@@ -62,7 +62,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -70,6 +69,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,16 +80,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -119,6 +115,7 @@ fun BookshelfScreen(
     onOpenSettings: () -> Unit,
     onOpenBook: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenGuide: () -> Unit = {},
     viewModel: BookshelfViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -150,6 +147,11 @@ fun BookshelfScreen(
     BookshelfContent(
         uiState = uiState,
         onOpenSettings = onOpenSettings,
+        onOpenGuide = {
+            viewModel.onMarkGuideSeen()
+            onOpenGuide()
+        },
+        onDismissGuideTip = viewModel::onMarkGuideSeen,
         onOpenBook = onOpenBook,
         onLaunchDocumentPicker = {
             documentPickerLauncher.launch(FileFormatDetector.DOCUMENT_PICKER_MIME_TYPES)
@@ -189,6 +191,8 @@ internal fun BookshelfContent(
     onOpenSettings: () -> Unit,
     onOpenBook: (String) -> Unit,
     onLaunchDocumentPicker: () -> Unit,
+    onOpenGuide: () -> Unit = {},
+    onDismissGuideTip: () -> Unit = {},
     onLaunchFolderImport: () -> Unit = {},
     onSyncWatchedFolders: () -> Unit = {},
     onSelectSortOrder: (LibrarySortOrder) -> Unit = {},
@@ -252,12 +256,15 @@ internal fun BookshelfContent(
                 EmptyBookshelfState(
                     onImportClick = onLaunchDocumentPicker,
                     onImportFolderClick = onLaunchFolderImport,
+                    onOpenGuideClick = onOpenGuide,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
                 PopulatedBookshelfContent(
                     uiState = uiState,
                     onOpenBook = onOpenBook,
+                    onOpenGuide = onOpenGuide,
+                    onDismissGuideTip = onDismissGuideTip,
                     onManageBook = onManageBook,
                     onSelectFilter = onSelectFilter,
                     onSelectSortOrder = onSelectSortOrder,
@@ -442,7 +449,9 @@ private fun PopulatedBookshelfContent(
     onSelectCollection: (String) -> Unit,
     onOpenManageShelves: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenGuide: () -> Unit = {},
+    onDismissGuideTip: () -> Unit = {}
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
@@ -451,6 +460,15 @@ private fun PopulatedBookshelfContent(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (!uiState.hasSeenGuide) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                PocketGuideWelcomeTipCard(
+                    onOpenGuide = onOpenGuide,
+                    onDismiss = onDismissGuideTip
+                )
+            }
+        }
+
         if (uiState.isSearchVisible) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 OutlinedTextField(
@@ -1268,48 +1286,50 @@ private fun ImportingStatusBanner(
 }
 
 /**
- * Empty Bookshelf screen matching Stitch `04_empty_bookshelf`.
+ * Minimal empty-shelf state preserving Crease's tactile stationery aesthetic with a single
+ * primary import action and quiet secondary text actions.
  */
 @Composable
 private fun EmptyBookshelfState(
     onImportClick: () -> Unit,
     onImportFolderClick: () -> Unit = {},
+    onOpenGuideClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 20.dp),
+            .padding(horizontal = 28.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        StackedBooksEmptyIllustration(
-            modifier = Modifier.size(width = 250.dp, height = 210.dp)
+        MinimalEmptyShelfMark(
+            modifier = Modifier.size(width = 76.dp, height = 88.dp)
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(28.dp))
 
         Column(
-            modifier = Modifier.widthIn(max = 310.dp),
+            modifier = Modifier.widthIn(max = 296.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Your shelf is waiting for a story.",
+                text = "Your shelf is empty.",
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
             )
 
             Text(
-                text = "Drop in your PDF, CBZ, or EPUB books — novels, manga, or manhwa. Offline, warm on the eyes, and ready to flip.",
+                text = "Add a PDF, CBZ, or EPUB from your device to read offline.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(28.dp))
 
         Button(
             onClick = onImportClick,
@@ -1319,7 +1339,7 @@ private fun EmptyBookshelfState(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
             ),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp),
             modifier = Modifier.tactileOffsetShadow(
                 shadowColor = CreaseTheme.colors.tactileInk,
                 cornerRadius = 28.dp,
@@ -1329,80 +1349,165 @@ private fun EmptyBookshelfState(
             Icon(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Import PDF, CBZ, or EPUB",
-                style = MaterialTheme.typography.labelLarge
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        OutlinedButton(
-            onClick = onImportFolderClick,
-            shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = CreaseTheme.colors.paperElevated,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.FolderOpen,
-                contentDescription = null,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Import Folder / OTG Drive",
-                style = MaterialTheme.typography.labelLarge
+                text = "Add Book",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1
             )
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            FeatureCueChip(label = "3 Reading Modes", mode = ReadingMode.MANGA)
-            FeatureCueChip(label = "Blue-Light Safe", mode = ReadingMode.BOOK)
-            FeatureCueChip(label = "100% Offline", mode = ReadingMode.MANHWA)
+            TextButton(
+                onClick = onImportFolderClick,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Import folder",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+
+            TextButton(
+                onClick = onOpenGuideClick,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Pocket guide",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun FeatureCueChip(
-    label: String,
-    mode: ReadingMode
+private fun PocketGuideWelcomeTipCard(
+    onOpenGuide: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    val colors = CreaseTheme.colors.formatColors(mode)
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = colors.container,
-        border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk)
+    TactileSurface(
+        containerColor = CreaseTheme.colors.heroApricot,
+        shape = RoundedCornerShape(18.dp),
+        cornerRadius = 18.dp,
+        shadowOffset = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenGuide)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
                 shape = CircleShape,
-                color = colors.accent,
+                color = CreaseTheme.colors.paperElevated,
+                border = BorderStroke(1.2.dp, CreaseTheme.colors.tactileInk),
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "New to Crease?",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Tap for the 1-min Pocket Guide on gestures, ribbons & themes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = CreaseTheme.colors.paperElevated,
                 border = BorderStroke(1.dp, CreaseTheme.colors.tactileInk),
-                modifier = Modifier.size(8.dp)
-            ) {}
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.onContainer,
-                maxLines = 1
-            )
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Dismiss guide tip",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MinimalEmptyShelfMark(modifier: Modifier = Modifier) {
+    val ink = CreaseTheme.colors.tactileInk
+    val backTint = CreaseTheme.colors.heroApricot
+    val paper = CreaseTheme.colors.paperElevated
+    val primary = MaterialTheme.colorScheme.primary
+
+    Box(modifier = modifier) {
+        TactileSurface(
+            containerColor = paper,
+            shape = RoundedCornerShape(14.dp),
+            cornerRadius = 14.dp,
+            shadowOffset = 4.dp,
+            shadowColor = backTint,
+            borderColor = ink,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(end = 4.dp, bottom = 4.dp)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .width(12.dp)
+                        .background(backTint)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 12.dp)
+                        .fillMaxHeight()
+                        .width(1.5.dp)
+                        .background(ink)
+                )
+                RibbonBookmarkTag(
+                    ribbonColor = primary,
+                    inkColor = ink,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 14.dp)
+                        .size(width = 14.dp, height = 24.dp)
+                )
+            }
         }
     }
 }
@@ -1475,200 +1580,7 @@ private fun RibbonBookmarkTag(
     }
 }
 
-@Composable
-private fun StackedBooksEmptyIllustration(modifier: Modifier = Modifier) {
-    val apricot = CreaseTheme.colors.heroApricot
-    val ink = CreaseTheme.colors.tactileInk
-    val manhwaAccent = CreaseTheme.colors.manhwaFormat.accent
-    val manhwaBg = CreaseTheme.colors.manhwaFormat.container
-    val mangaAccent = CreaseTheme.colors.mangaFormat.accent
-    val mangaBg = CreaseTheme.colors.mangaFormat.container
-    val bookAccent = CreaseTheme.colors.bookFormat.accent
-    val bookBg = CreaseTheme.colors.bookFormat.container
-    val pageWhite = CreaseTheme.colors.paperElevated
-    val mutedInk = MaterialTheme.colorScheme.onSurfaceVariant
-    val primary = MaterialTheme.colorScheme.primary
 
-    Canvas(modifier = modifier) {
-        val sx = size.width / 260f
-        val sy = size.height / 220f
-
-        // Apricot dashed backdrop blob
-        drawOval(
-            color = apricot,
-            topLeft = Offset(26f * sx, 44f * sy),
-            size = Size(208f * sx, 156f * sy)
-        )
-        drawOval(
-            color = ink,
-            topLeft = Offset(26f * sx, 44f * sy),
-            size = Size(208f * sx, 156f * sy),
-            style = Stroke(
-                width = 2f * sx,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-            )
-        )
-
-        // Ground shadow
-        drawOval(
-            color = ink.copy(alpha = 0.14f),
-            topLeft = Offset(44f * sx, 183f * sy),
-            size = Size(172f * sx, 18f * sy)
-        )
-
-        // Bottom Book: Mint Manhwa Volume
-        rotate(degrees = -2f, pivot = Offset(130f * sx, 168f * sy)) {
-            drawRoundRect(
-                color = manhwaAccent,
-                topLeft = Offset(44f * sx, 152f * sy),
-                size = Size(164f * sx, 32f * sy),
-                cornerRadius = CornerRadius(12f, 12f)
-            )
-            drawRoundRect(
-                color = ink,
-                topLeft = Offset(44f * sx, 152f * sy),
-                size = Size(164f * sx, 32f * sy),
-                cornerRadius = CornerRadius(12f, 12f),
-                style = Stroke(width = 2.4f * sx)
-            )
-            drawRoundRect(
-                color = manhwaBg,
-                topLeft = Offset(52f * sx, 158f * sy),
-                size = Size(144f * sx, 20f * sy),
-                cornerRadius = CornerRadius(6f, 6f)
-            )
-            drawLine(
-                color = ink,
-                start = Offset(68f * sx, 168f * sy),
-                end = Offset(128f * sx, 168f * sy),
-                strokeWidth = 2.4f * sx,
-                cap = StrokeCap.Round
-            )
-        }
-
-        // Middle Book: Berry Manga Volume
-        rotate(degrees = 2.5f, pivot = Offset(130f * sx, 132f * sy)) {
-            drawRoundRect(
-                color = mangaAccent,
-                topLeft = Offset(56f * sx, 116f * sy),
-                size = Size(148f * sx, 32f * sy),
-                cornerRadius = CornerRadius(12f, 12f)
-            )
-            drawRoundRect(
-                color = ink,
-                topLeft = Offset(56f * sx, 116f * sy),
-                size = Size(148f * sx, 32f * sy),
-                cornerRadius = CornerRadius(12f, 12f),
-                style = Stroke(width = 2.4f * sx)
-            )
-            drawRoundRect(
-                color = mangaBg,
-                topLeft = Offset(64f * sx, 122f * sy),
-                size = Size(24f * sx, 20f * sy),
-                cornerRadius = CornerRadius(6f, 6f)
-            )
-            drawRoundRect(
-                color = pageWhite,
-                topLeft = Offset(96f * sx, 124f * sy),
-                size = Size(96f * sx, 16f * sy),
-                cornerRadius = CornerRadius(6f, 6f)
-            )
-        }
-
-        // Top Book: Marigold Novel
-        rotate(degrees = -3f, pivot = Offset(125f * sx, 96f * sy)) {
-            drawRoundRect(
-                color = bookAccent,
-                topLeft = Offset(48f * sx, 80f * sy),
-                size = Size(142f * sx, 32f * sy),
-                cornerRadius = CornerRadius(12f, 12f)
-            )
-            drawRoundRect(
-                color = ink,
-                topLeft = Offset(48f * sx, 80f * sy),
-                size = Size(142f * sx, 32f * sy),
-                cornerRadius = CornerRadius(12f, 12f),
-                style = Stroke(width = 2.4f * sx)
-            )
-            drawRoundRect(
-                color = bookBg,
-                topLeft = Offset(58f * sx, 86f * sy),
-                size = Size(122f * sx, 20f * sy),
-                cornerRadius = CornerRadius(6f, 6f)
-            )
-            drawCircle(
-                color = primary,
-                radius = 4.5f * sx,
-                center = Offset(76f * sx, 96f * sy)
-            )
-            drawLine(
-                color = ink,
-                start = Offset(88f * sx, 96f * sy),
-                end = Offset(154f * sx, 96f * sy),
-                strokeWidth = 2.4f * sx,
-                cap = StrokeCap.Round
-            )
-        }
-
-        // Curled paper page on top
-        rotate(degrees = 5f, pivot = Offset(125f * sx, 56f * sy)) {
-            val pagePath = Path().apply {
-                moveTo(88f * sx, 34f * sy)
-                lineTo(142f * sx, 34f * sy)
-                lineTo(162f * sx, 54f * sy)
-                lineTo(162f * sx, 84f * sy)
-                lineTo(88f * sx, 84f * sy)
-                close()
-            }
-            drawPath(pagePath, color = pageWhite)
-            drawPath(pagePath, color = ink, style = Stroke(width = 2.4f * sx, join = StrokeJoin.Round))
-
-            val fold = Path().apply {
-                moveTo(142f * sx, 34f * sy)
-                lineTo(142f * sx, 54f * sy)
-                lineTo(162f * sx, 54f * sy)
-                close()
-            }
-            drawPath(fold, color = apricot)
-            drawPath(fold, color = ink, style = Stroke(width = 2f * sx, join = StrokeJoin.Round))
-
-            drawLine(
-                color = ink,
-                start = Offset(100f * sx, 56f * sy),
-                end = Offset(132f * sx, 56f * sy),
-                strokeWidth = 2.2f * sx,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = mutedInk,
-                start = Offset(100f * sx, 68f * sy),
-                end = Offset(148f * sx, 68f * sy),
-                strokeWidth = 2.2f * sx,
-                cap = StrokeCap.Round
-            )
-        }
-
-        // Tangerine Bookmark Ribbon
-        rotate(degrees = 8f, pivot = Offset(170f * sx, 68f * sy)) {
-            val ribbon = Path().apply {
-                moveTo(154f * sx, 42f * sy)
-                lineTo(186f * sx, 42f * sy)
-                lineTo(186f * sx, 94f * sy)
-                lineTo(170f * sx, 83f * sy)
-                lineTo(154f * sx, 94f * sy)
-                close()
-            }
-            drawPath(ribbon, color = primary)
-            drawPath(ribbon, color = ink, style = Stroke(width = 2.4f * sx, join = StrokeJoin.Round))
-            drawCircle(color = ink, radius = 2.2f * sx, center = Offset(164.5f * sx, 60f * sy))
-            drawCircle(color = ink, radius = 2.2f * sx, center = Offset(175.5f * sx, 60f * sy))
-        }
-
-        // Playful dots
-        drawCircle(color = mangaAccent, radius = 5f * sx, center = Offset(212f * sx, 78f * sy))
-        drawCircle(color = manhwaAccent, radius = 3.5f * sx, center = Offset(222f * sx, 112f * sy))
-    }
-}
 
 private fun formatProgressSubtitle(book: Book, estimatedTimeLeft: String?): String {
     val base = if (book.lastReadAt == null && book.currentPage == 0) {

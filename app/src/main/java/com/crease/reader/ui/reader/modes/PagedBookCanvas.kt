@@ -78,7 +78,8 @@ fun PagedBookCanvas(
     activeTheme: ReaderTheme = ReaderTheme.WARM_CREAM,
     paperGrainOpacity: Float = 0.04f,
     contentRevision: Int = 0,
-    onZoomChanged: (Boolean) -> Unit = {}
+    onZoomChanged: (Boolean) -> Unit = {},
+    onPageTurnStarted: (normalizedVelocity: Float) -> Unit = {}
 ) {
     val isRtl = readingMode == ReadingMode.MANGA
     val pagerState = rememberPagerState(
@@ -95,9 +96,11 @@ fun PagedBookCanvas(
     val latestMode by rememberUpdatedState(readingMode)
     val latestPageCount by rememberUpdatedState(pageCount)
     val latestOnPageSettled by rememberUpdatedState(onPageSettled)
+    val latestOnPageTurnStarted by rememberUpdatedState(onPageTurnStarted)
 
     var hasSettledOnce by remember(pagerState) { mutableStateOf(false) }
     var suppressedJumpPage by remember(pagerState) { mutableStateOf<Int?>(null) }
+    var lastFoleyTurnPage by remember(pagerState) { mutableStateOf<Int?>(null) }
 
     // Reset zoom when navigating to a different page
     LaunchedEffect(pagerState) {
@@ -111,6 +114,24 @@ fun PagedBookCanvas(
 
     LaunchedEffect(zoomScale) {
         onZoomChanged(ReaderInputLogic.isZoomed(zoomScale))
+    }
+
+    // Trigger paper foley when a manual swipe or animated turn commits to a new target page
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.targetPage to pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { (target, settled) ->
+                if (!hasSettledOnce) return@collect
+                if (target != settled &&
+                    target != suppressedJumpPage &&
+                    target != lastFoleyTurnPage
+                ) {
+                    lastFoleyTurnPage = target
+                    latestOnPageTurnStarted(PaperFoleyPlayer.DEFAULT_VELOCITY)
+                } else if (target == settled && lastFoleyTurnPage == settled) {
+                    lastFoleyTurnPage = null
+                }
+            }
     }
 
     // Notify ViewModel when page settles and viewport width is known
@@ -161,6 +182,8 @@ fun PagedBookCanvas(
             if (target != pagerState.currentPage) {
                 zoomScale = ReaderInputLogic.MIN_ZOOM_SCALE
                 panOffset = Offset.Zero
+                lastFoleyTurnPage = target
+                latestOnPageTurnStarted(PaperFoleyPlayer.DEFAULT_VELOCITY)
                 pagerState.animateScrollToPage(target)
             }
         }
@@ -195,12 +218,16 @@ fun PagedBookCanvas(
                         ReaderTapAction.NEXT_PAGE -> {
                             val next = (pagerState.currentPage + 1).coerceAtMost(latestPageCount - 1)
                             if (next != pagerState.currentPage) {
+                                lastFoleyTurnPage = next
+                                latestOnPageTurnStarted(PaperFoleyPlayer.DEFAULT_VELOCITY)
                                 coroutineScope.launch { pagerState.animateScrollToPage(next) }
                             }
                         }
                         ReaderTapAction.PREVIOUS_PAGE -> {
                             val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
                             if (prev != pagerState.currentPage) {
+                                lastFoleyTurnPage = prev
+                                latestOnPageTurnStarted(PaperFoleyPlayer.DEFAULT_VELOCITY)
                                 coroutineScope.launch { pagerState.animateScrollToPage(prev) }
                             }
                         }

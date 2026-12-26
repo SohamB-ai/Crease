@@ -9,20 +9,15 @@ import androidx.compose.ui.unit.sp
 import com.crease.reader.R
 
 val BricolageGrotesque = FontFamily(
+    Font(R.font.bricolage_grotesque_regular, FontWeight.Normal),
+    Font(R.font.bricolage_grotesque_medium, FontWeight.Medium),
     Font(R.font.bricolage_grotesque_semibold, FontWeight.SemiBold),
     Font(R.font.bricolage_grotesque_bold, FontWeight.Bold),
     Font(R.font.bricolage_grotesque_extrabold, FontWeight.ExtraBold)
 )
 
-val NotoSans = FontFamily(
-    Font(R.font.noto_sans_regular, FontWeight.Normal),
-    Font(R.font.noto_sans_medium, FontWeight.Medium),
-    Font(R.font.noto_sans_semibold, FontWeight.SemiBold),
-    Font(R.font.noto_sans_bold, FontWeight.Bold)
-)
-
 /**
- * Editorial typography pairing bundled Bricolage Grotesque display titles with crisp Noto Sans UI controls.
+ * Editorial typography using bundled Bricolage Grotesque across all display and UI scales.
  */
 val CreaseTypography = Typography(
     displayLarge = TextStyle(
@@ -75,56 +70,56 @@ val CreaseTypography = Typography(
         letterSpacing = 0.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = NotoSans,
+        fontFamily = BricolageGrotesque,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.1.sp
     ),
     titleSmall = TextStyle(
-        fontFamily = NotoSans,
+        fontFamily = BricolageGrotesque,
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.1.sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = NotoSans,
+        fontFamily = BricolageGrotesque,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
         lineHeight = 24.sp,
         letterSpacing = 0.15.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = NotoSans,
+        fontFamily = BricolageGrotesque,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 21.sp,
         letterSpacing = 0.15.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = NotoSans,
+        fontFamily = BricolageGrotesque,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 17.sp,
         letterSpacing = 0.25.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = NotoSans,
+        fontFamily = BricolageGrotesque,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.2.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = NotoSans,
+        fontFamily = BricolageGrotesque,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.4.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = NotoSans,
+        fontFamily = BricolageGrotesque,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,

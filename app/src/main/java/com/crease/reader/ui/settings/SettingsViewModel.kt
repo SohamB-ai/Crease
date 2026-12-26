@@ -11,6 +11,7 @@ import com.crease.reader.domain.model.ReaderPreferences
 import com.crease.reader.domain.model.ReaderTheme
 import com.crease.reader.domain.usecase.SyncWatchedFoldersUseCase
 import com.crease.reader.engine.tactile.DndSanctuaryManager
+import com.crease.reader.engine.tactile.PaperFoleyPlayer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,7 +31,8 @@ class SettingsViewModel @Inject constructor(
     private val preferencesDataStore: ReaderPreferencesDataStore,
     private val dndSanctuaryManager: DndSanctuaryManager,
     private val backupManager: CreaseBackupManager,
-    private val syncWatchedFoldersUseCase: SyncWatchedFoldersUseCase
+    private val syncWatchedFoldersUseCase: SyncWatchedFoldersUseCase,
+    private val paperFoleyPlayer: PaperFoleyPlayer
 ) : ViewModel() {
 
     val preferences: StateFlow<ReaderPreferences> = preferencesDataStore.preferences.stateIn(
@@ -144,6 +146,13 @@ class SettingsViewModel @Inject constructor(
                 prefs.copy(pageTurnSoundVolume = clamped)
             }
         }
+    }
+
+    fun onPreviewPageTurnSound() {
+        paperFoleyPlayer.playPageTurn(
+            enabled = true,
+            volume = preferences.value.pageTurnSoundVolume
+        )
     }
 
     fun onSetHapticsEnabled(enabled: Boolean) {

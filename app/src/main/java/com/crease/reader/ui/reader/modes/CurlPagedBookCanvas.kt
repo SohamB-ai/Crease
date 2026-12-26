@@ -93,7 +93,8 @@ fun CurlPagedBookCanvas(
     modifier: Modifier = Modifier,
     activeKelvin: Int = BlueLightMatrixFactory.NEUTRAL_KELVIN,
     contentRevision: Int = 0,
-    onZoomChanged: (Boolean) -> Unit = {}
+    onZoomChanged: (Boolean) -> Unit = {},
+    onPageTurnStarted: (normalizedVelocity: Float) -> Unit = {}
 ) {
     val isRtl = readingMode == ReadingMode.MANGA
     val maxPage = (pageCount - 1).coerceAtLeast(0)
@@ -118,6 +119,7 @@ fun CurlPagedBookCanvas(
     val latestPageCount by rememberUpdatedState(pageCount)
     val latestOnRenderPage by rememberUpdatedState(onRenderPage)
     val latestOnPageSettled by rememberUpdatedState(onPageSettled)
+    val latestOnPageTurnStarted by rememberUpdatedState(onPageTurnStarted)
 
     val targetWidth = viewportSize.width.coerceIn(720, 2160)
     val pageBitmaps = remember(autoCropEnabled, targetWidth, contentRevision) {
@@ -180,6 +182,10 @@ fun CurlPagedBookCanvas(
         val targetProgress = if (isCommit) 1f else 0f
         val startProgress = releaseState.progress.coerceIn(0f, 1f)
         val progressSpan = targetProgress - startProgress
+
+        if (isCommit) {
+            latestOnPageTurnStarted(PaperFoleyPlayer.normalizeDragVelocityPxPerSec(velocityX))
+        }
 
         val initialProgressVelocity = if (abs(progressSpan) > 0.001f) {
             val signedDir = if (direction == CurlDirection.FORWARD) {
@@ -265,6 +271,8 @@ fun CurlPagedBookCanvas(
 
         zoomScale = ReaderInputLogic.MIN_ZOOM_SCALE
         panOffset = Offset.Zero
+
+        latestOnPageTurnStarted(PaperFoleyPlayer.DEFAULT_VELOCITY)
 
         val origin = CurlOrigin.BOTTOM_CORNER
         val turn = ActiveTurn(

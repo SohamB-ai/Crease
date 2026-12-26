@@ -25,7 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.WbSunny
@@ -103,6 +105,7 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenGuide: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
@@ -162,6 +165,7 @@ fun SettingsScreen(
             restoreBackupLauncher.launch(arrayOf("application/json", "text/plain"))
         },
         onNavigateBack = onNavigateBack,
+        onOpenGuide = onOpenGuide,
         onSelectGlobalTheme = viewModel::onSelectGlobalTheme,
         onSetPageTurnStyle = viewModel::onSetPageTurnStyle,
         onSetPaperGrainOpacity = viewModel::onSetPaperGrainOpacity,
@@ -178,6 +182,7 @@ fun SettingsScreen(
         onSetOneHandedRightTapNext = viewModel::onSetOneHandedRightTapNext,
         onSetPageTurnSoundEnabled = viewModel::onSetPageTurnSoundEnabled,
         onSetPageTurnSoundVolume = viewModel::onSetPageTurnSoundVolume,
+        onPreviewPageTurnSound = viewModel::onPreviewPageTurnSound,
         onSetHapticsEnabled = viewModel::onSetHapticsEnabled,
         onSetOrientationLock = viewModel::onSetOrientationLock,
         modifier = modifier
@@ -213,6 +218,7 @@ private fun SettingsContent(
     onExportBackupClick: () -> Unit,
     onRestoreBackupClick: () -> Unit,
     onNavigateBack: () -> Unit,
+    onOpenGuide: () -> Unit = {},
     onSelectGlobalTheme: (ReaderTheme) -> Unit,
     onSetPageTurnStyle: (PageTurnStyle) -> Unit,
     onSetPaperGrainOpacity: (Float) -> Unit,
@@ -229,6 +235,7 @@ private fun SettingsContent(
     onSetOneHandedRightTapNext: (Boolean) -> Unit,
     onSetPageTurnSoundEnabled: (Boolean) -> Unit,
     onSetPageTurnSoundVolume: (Float) -> Unit,
+    onPreviewPageTurnSound: () -> Unit = {},
     onSetHapticsEnabled: (Boolean) -> Unit,
     onSetOrientationLock: (OrientationLock) -> Unit,
     modifier: Modifier = Modifier
@@ -300,6 +307,54 @@ private fun SettingsContent(
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            TactileSurface(
+                containerColor = CreaseTheme.colors.heroApricot,
+                shape = RoundedCornerShape(22.dp),
+                cornerRadius = 22.dp,
+                shadowOffset = 3.dp,
+                borderWidth = 1.5.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable(onClick = onOpenGuide)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = CreaseTheme.colors.paperElevated,
+                        border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Pocket Guide & Gestures",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Learn tap zones, 3 reading modes, ribbon bookmarks & Quick-Peek.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             SettingsSectionCard(title = "Reading Appearance") {
                 Text(
                     text = "Default Eye-Comfort Theme",
@@ -430,6 +485,28 @@ private fun SettingsContent(
                             inactiveTrackColor = CreaseTheme.colors.progressTrack
                         )
                     )
+                    OutlinedButton(
+                        onClick = onPreviewPageTurnSound,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Preview Page Sound",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
 
                 SectionDivider()
@@ -580,6 +657,28 @@ private fun SettingsContent(
                             inactiveTrackColor = CreaseTheme.colors.progressTrack
                         )
                     )
+                    OutlinedButton(
+                        onClick = onPreviewPageTurnSound,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Preview Page Sound",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
 
                 SectionDivider()

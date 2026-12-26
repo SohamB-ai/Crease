@@ -20,6 +20,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.crease.reader.ui.bookshelf.BookshelfScreen
+import com.crease.reader.ui.guide.GuideScreen
 import com.crease.reader.ui.reader.ReaderScreen
 import com.crease.reader.ui.settings.SettingsScreen
 
@@ -89,6 +90,9 @@ fun CreaseNavHost(
                 onOpenSettings = {
                     navController.navigate(CreaseDestination.Settings)
                 },
+                onOpenGuide = {
+                    navController.navigate(CreaseDestination.Guide)
+                },
                 onOpenBook = { bookId ->
                     navController.navigate(CreaseDestination.Reader(bookId = bookId))
                 }
@@ -99,12 +103,24 @@ fun CreaseNavHost(
             val route = backStackEntry.toRoute<CreaseDestination.Reader>()
             ReaderScreen(
                 bookId = route.bookId,
-                onNavigateBack = { navController.navigateUp() }
+                onNavigateBack = { navController.navigateUp() },
+                onOpenGuide = {
+                    navController.navigate(CreaseDestination.Guide)
+                }
             )
         }
 
         composable<CreaseDestination.Settings> {
             SettingsScreen(
+                onNavigateBack = { navController.navigateUp() },
+                onOpenGuide = {
+                    navController.navigate(CreaseDestination.Guide)
+                }
+            )
+        }
+
+        composable<CreaseDestination.Guide> {
+            GuideScreen(
                 onNavigateBack = { navController.navigateUp() }
             )
         }

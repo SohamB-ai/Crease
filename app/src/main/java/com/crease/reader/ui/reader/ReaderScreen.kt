@@ -111,6 +111,7 @@ fun ReaderScreen(
     bookId: String,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenGuide: () -> Unit = {},
     viewModel: ReaderViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -398,13 +399,15 @@ fun ReaderScreen(
                                             prefetchWidthPx = widthPx,
                                             bitmapConfig = Bitmap.Config.ARGB_8888,
                                             triggerTactile = triggerTactile,
-                                            normalizedVelocity = normalizedVelocity
+                                            normalizedVelocity = normalizedVelocity,
+                                            triggerSound = false
                                         )
                                     },
                                     onToggleHud = viewModel::onToggleHud,
                                     activeKelvin = activeKelvin,
                                     contentRevision = uiState.engineContentRevision,
-                                    onZoomChanged = { isCanvasZoomed = it }
+                                    onZoomChanged = { isCanvasZoomed = it },
+                                    onPageTurnStarted = viewModel::onPageTurnStarted
                                 )
                             } else {
                                 PagedBookCanvas(
@@ -431,14 +434,16 @@ fun ReaderScreen(
                                             prefetchWidthPx = widthPx,
                                             bitmapConfig = Bitmap.Config.ARGB_8888,
                                             triggerTactile = triggerTactile,
-                                            normalizedVelocity = normalizedVelocity
+                                            normalizedVelocity = normalizedVelocity,
+                                            triggerSound = false
                                         )
                                     },
                                     onToggleHud = viewModel::onToggleHud,
                                     activeTheme = activeTheme,
                                     paperGrainOpacity = uiState.preferences.paperGrainOpacity,
                                     contentRevision = uiState.engineContentRevision,
-                                    onZoomChanged = { isCanvasZoomed = it }
+                                    onZoomChanged = { isCanvasZoomed = it },
+                                    onPageTurnStarted = viewModel::onPageTurnStarted
                                 )
                             }
                         }
@@ -533,7 +538,11 @@ fun ReaderScreen(
                     isSanctuaryEnabled = uiState.preferences.autoDndSanctuary,
                     isSanctuaryActive = uiState.isSanctuaryActive,
                     onToggleSanctuary = viewModel::onToggleSanctuary,
-                    onOpenBookmarksSheet = viewModel::onOpenBookmarksSheet
+                    onOpenBookmarksSheet = viewModel::onOpenBookmarksSheet,
+                    onOpenGuide = {
+                        viewModel.flushProgressImmediately()
+                        onOpenGuide()
+                    }
                 )
             }
 

@@ -89,7 +89,8 @@ data class BackupReaderPreferences(
     val splitMangaSpreads: Boolean = true,
     val epubFontSizeSp: Float = 18f,
     val epubLineSpacingMultiplier: Float = 1.45f,
-    val librarySortOrder: String = LibrarySortOrder.RECENTLY_READ.name
+    val librarySortOrder: String = LibrarySortOrder.RECENTLY_READ.name,
+    val hasSeenGuide: Boolean = false
 ) {
     fun toDomain(): ReaderPreferences {
         val defaults = ReaderPreferences()
@@ -117,7 +118,8 @@ data class BackupReaderPreferences(
             epubFontSizeSp = if (epubFontSizeSp.isNaN()) defaults.epubFontSizeSp else epubFontSizeSp.coerceIn(13f, 28f),
             epubLineSpacingMultiplier = if (epubLineSpacingMultiplier.isNaN()) defaults.epubLineSpacingMultiplier else epubLineSpacingMultiplier.coerceIn(1.15f, 2.0f),
             librarySortOrder = LibrarySortOrder.entries.firstOrNull { it.name == librarySortOrder }
-                ?: defaults.librarySortOrder
+                ?: defaults.librarySortOrder,
+            hasSeenGuide = hasSeenGuide
         )
     }
 
@@ -142,7 +144,8 @@ data class BackupReaderPreferences(
             splitMangaSpreads = prefs.splitMangaSpreads,
             epubFontSizeSp = prefs.epubFontSizeSp,
             epubLineSpacingMultiplier = prefs.epubLineSpacingMultiplier,
-            librarySortOrder = prefs.librarySortOrder.name
+            librarySortOrder = prefs.librarySortOrder.name,
+            hasSeenGuide = prefs.hasSeenGuide
         )
     }
 }
