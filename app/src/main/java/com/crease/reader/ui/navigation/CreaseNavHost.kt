@@ -31,20 +31,20 @@ import com.crease.reader.ui.settings.SettingsScreen
 fun CreaseNavHost(
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController(),
+    isAppDarkTheme: Boolean = isSystemInDarkTheme(),
     deepLinkBookId: String? = null,
     onDeepLinkConsumed: () -> Unit = {}
 ) {
     val view = LocalView.current
-    val isSystemDark = isSystemInDarkTheme()
     val currentBackStackEntry by navController.currentBackStackEntryAsState()
     val isReaderRoute = currentBackStackEntry?.destination?.hasRoute<CreaseDestination.Reader>() == true
 
-    LaunchedEffect(isReaderRoute, isSystemDark, view) {
+    LaunchedEffect(isReaderRoute, isAppDarkTheme, view) {
         if (!isReaderRoute && !view.isInEditMode) {
             val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
             val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = !isSystemDark
-            controller.isAppearanceLightNavigationBars = !isSystemDark
+            controller.isAppearanceLightStatusBars = !isAppDarkTheme
+            controller.isAppearanceLightNavigationBars = !isAppDarkTheme
         }
     }
 
@@ -63,25 +63,25 @@ fun CreaseNavHost(
         startDestination = CreaseDestination.Bookshelf,
         modifier = modifier,
         enterTransition = {
-            fadeIn(animationSpec = tween(220)) +
+            fadeIn(animationSpec = tween(180)) +
                 slideIntoContainer(
                     towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                    animationSpec = tween(220),
-                    initialOffset = { it / 12 }
+                    animationSpec = tween(180),
+                    initialOffset = { it / 14 }
                 )
         },
         exitTransition = {
-            fadeOut(animationSpec = tween(180))
+            fadeOut(animationSpec = tween(140))
         },
         popEnterTransition = {
-            fadeIn(animationSpec = tween(220))
+            fadeIn(animationSpec = tween(180))
         },
         popExitTransition = {
-            fadeOut(animationSpec = tween(180)) +
+            fadeOut(animationSpec = tween(140)) +
                 slideOutOfContainer(
                     towards = AnimatedContentTransitionScope.SlideDirection.End,
-                    animationSpec = tween(200),
-                    targetOffset = { it / 12 }
+                    animationSpec = tween(160),
+                    targetOffset = { it / 14 }
                 )
         }
     ) {

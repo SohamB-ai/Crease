@@ -82,11 +82,10 @@ class FoleyClipSelector(
 }
 
 /**
- * Low-latency SoundPool player for multi-clip, velocity-pitched tactile paper-turn foley audio.
+ * Low-latency SoundPool player for tactile paper-turn foley audio.
  *
- * Preloads 5 distinct soft paper-rustle samples once at startup, selects non-repeating clips via
- * [FoleyClipSelector], modulates playback rate and gain from drag velocity, and guards playback
- * behind per-sound load-readiness and defensive error handling.
+ * Preloads the single user-selected paper-flip sample once, modulates playback rate and gain
+ * gently from drag velocity, and guards playback behind load-readiness and defensive error handling.
  */
 @Singleton
 class PaperFoleyPlayer @Inject constructor(
@@ -121,11 +120,7 @@ class PaperFoleyPlayer @Inject constructor(
             }
 
             soundPool = pool
-            val clipResources = intArrayOf(
-                R.raw.page_turn_soft_1,
-                R.raw.page_turn_soft_2,
-                R.raw.page_turn_soft_3
-            )
+            val clipResources = intArrayOf(R.raw.page_turn_soft)
             clipResources.forEachIndexed { index, resId ->
                 val id = pool.load(context, resId, 1)
                 if (id > 0) {
@@ -201,7 +196,7 @@ class PaperFoleyPlayer @Inject constructor(
     }
 
     companion object {
-        const val CLIP_COUNT = 3
+        const val CLIP_COUNT = 1
         const val DEFAULT_VOLUME = 0.65f
         const val DEFAULT_VELOCITY = 0.45f
         const val MIN_RATE = 0.95f

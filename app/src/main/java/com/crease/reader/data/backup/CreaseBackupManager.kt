@@ -90,7 +90,8 @@ data class BackupReaderPreferences(
     val epubFontSizeSp: Float = 18f,
     val epubLineSpacingMultiplier: Float = 1.45f,
     val librarySortOrder: String = LibrarySortOrder.RECENTLY_READ.name,
-    val hasSeenGuide: Boolean = false
+    val hasSeenGuide: Boolean = false,
+    val appUiDarkMode: Boolean? = null
 ) {
     fun toDomain(): ReaderPreferences {
         val defaults = ReaderPreferences()
@@ -119,7 +120,8 @@ data class BackupReaderPreferences(
             epubLineSpacingMultiplier = if (epubLineSpacingMultiplier.isNaN()) defaults.epubLineSpacingMultiplier else epubLineSpacingMultiplier.coerceIn(1.15f, 2.0f),
             librarySortOrder = LibrarySortOrder.entries.firstOrNull { it.name == librarySortOrder }
                 ?: defaults.librarySortOrder,
-            hasSeenGuide = hasSeenGuide
+            hasSeenGuide = hasSeenGuide,
+            appUiDarkMode = appUiDarkMode
         )
     }
 
@@ -145,7 +147,8 @@ data class BackupReaderPreferences(
             epubFontSizeSp = prefs.epubFontSizeSp,
             epubLineSpacingMultiplier = prefs.epubLineSpacingMultiplier,
             librarySortOrder = prefs.librarySortOrder.name,
-            hasSeenGuide = prefs.hasSeenGuide
+            hasSeenGuide = prefs.hasSeenGuide,
+            appUiDarkMode = prefs.appUiDarkMode
         )
     }
 }

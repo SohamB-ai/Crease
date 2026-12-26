@@ -3,6 +3,9 @@ package com.crease.reader.ui.bookshelf
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -10,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,11 +43,13 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Close
@@ -54,6 +60,8 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,6 +83,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,11 +92,13 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -101,6 +112,7 @@ import com.crease.reader.domain.model.BookCollection
 import com.crease.reader.domain.model.FileFormat
 import com.crease.reader.domain.model.LibrarySortOrder
 import com.crease.reader.domain.model.ReadingMode
+import com.crease.reader.ui.theme.CreaseAppIconBadge
 import com.crease.reader.ui.theme.CreaseTheme
 import com.crease.reader.ui.theme.TactileSurface
 import com.crease.reader.ui.theme.tactileOffsetShadow
@@ -119,6 +131,7 @@ fun BookshelfScreen(
     viewModel: BookshelfViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isAppDarkTheme = uiState.appUiDarkMode ?: isSystemInDarkTheme()
 
     val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -146,6 +159,8 @@ fun BookshelfScreen(
 
     BookshelfContent(
         uiState = uiState,
+        isDarkTheme = isAppDarkTheme,
+        onToggleTheme = { viewModel.onToggleAppTheme(isAppDarkTheme) },
         onOpenSettings = onOpenSettings,
         onOpenGuide = {
             viewModel.onMarkGuideSeen()
@@ -191,6 +206,8 @@ internal fun BookshelfContent(
     onOpenSettings: () -> Unit,
     onOpenBook: (String) -> Unit,
     onLaunchDocumentPicker: () -> Unit,
+    isDarkTheme: Boolean = isSystemInDarkTheme(),
+    onToggleTheme: () -> Unit = {},
     onOpenGuide: () -> Unit = {},
     onDismissGuideTip: () -> Unit = {},
     onLaunchFolderImport: () -> Unit = {},
@@ -219,7 +236,7 @@ internal fun BookshelfContent(
     modifier: Modifier = Modifier
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    val isPopulated = uiState.allBooks.isNotEmpty()
+    val isPopulated = uiState.isLibraryLoaded && uiState.allBooks.isNotEmpty()
 
     LaunchedEffect(uiState.userMessage) {
         val message = uiState.userMessage ?: return@LaunchedEffect
@@ -233,8 +250,10 @@ internal fun BookshelfContent(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             CreaseMasthead(
+                isDarkTheme = isDarkTheme,
                 showSearchButton = isPopulated,
-                showSyncFoldersButton = uiState.watchedFolderCount > 0,
+                showSyncFoldersButton = uiState.isLibraryLoaded && uiState.watchedFolderCount > 0,
+                onToggleTheme = onToggleTheme,
                 onImportFolderClick = onLaunchFolderImport,
                 onSyncFoldersClick = onSyncWatchedFolders,
                 onToggleSearch = onToggleSearch,
@@ -252,15 +271,15 @@ internal fun BookshelfContent(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (!isPopulated) {
-                EmptyBookshelfState(
+            when {
+                !uiState.isLibraryLoaded -> Unit
+                !isPopulated -> EmptyBookshelfState(
                     onImportClick = onLaunchDocumentPicker,
                     onImportFolderClick = onLaunchFolderImport,
                     onOpenGuideClick = onOpenGuide,
                     modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                PopulatedBookshelfContent(
+                else -> PopulatedBookshelfContent(
                     uiState = uiState,
                     onOpenBook = onOpenBook,
                     onOpenGuide = onOpenGuide,
@@ -333,8 +352,10 @@ internal fun BookshelfContent(
 
 @Composable
 private fun CreaseMasthead(
+    isDarkTheme: Boolean,
     showSearchButton: Boolean,
     showSyncFoldersButton: Boolean,
+    onToggleTheme: () -> Unit,
     onImportFolderClick: () -> Unit,
     onSyncFoldersClick: () -> Unit,
     onToggleSearch: () -> Unit,
@@ -353,35 +374,20 @@ private fun CreaseMasthead(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
+        Text(
+            text = "Crease",
+            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onBackground
+        )
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            TactileSurface(
-                containerColor = CreaseTheme.colors.bookFormat.accent,
-                shape = RoundedCornerShape(12.dp),
-                cornerRadius = 12.dp,
-                shadowOffset = 2.dp,
-                modifier = Modifier.size(36.dp)
-            ) {
-                FoldedPageBrandGlyph(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(7.dp)
-                )
-            }
-
-            Text(
-                text = "Crease",
-                style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground
+            AppThemeToggleSwitch(
+                isDarkTheme = isDarkTheme,
+                onToggle = onToggleTheme
             )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
             if (showSyncFoldersButton) {
                 CircularHeaderIconButton(
                     icon = Icons.Outlined.Sync,
@@ -411,6 +417,74 @@ private fun CreaseMasthead(
 }
 
 @Composable
+private fun AppThemeToggleSwitch(
+    isDarkTheme: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val thumbOffset by animateDpAsState(
+        targetValue = if (isDarkTheme) 18.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "app_theme_thumb_offset"
+    )
+    val trackColor = if (isDarkTheme) {
+        CreaseTheme.colors.progressTrack
+    } else {
+        CreaseTheme.colors.heroApricot
+    }
+    val thumbColor = if (isDarkTheme) {
+        CreaseTheme.colors.paperElevated
+    } else {
+        CreaseTheme.colors.bookFormat.accent
+    }
+    val iconTint = if (isDarkTheme) {
+        CreaseTheme.colors.bookFormat.accent
+    } else {
+        CreaseTheme.colors.tactileInk
+    }
+
+    TactileSurface(
+        containerColor = trackColor,
+        shape = RoundedCornerShape(999.dp),
+        cornerRadius = 20.dp,
+        shadowOffset = 2.dp,
+        modifier = modifier
+            .size(width = 54.dp, height = 36.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .toggleable(
+                value = isDarkTheme,
+                role = Role.Switch,
+                onValueChange = { onToggle() }
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = thumbColor,
+                border = BorderStroke(1.2.dp, CreaseTheme.colors.tactileInk),
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(26.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                        contentDescription = if (isDarkTheme) "Switch to light mode" else "Switch to night mode",
+                        tint = iconTint,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CircularHeaderIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
@@ -419,10 +493,10 @@ private fun CircularHeaderIconButton(
     TactileSurface(
         containerColor = CreaseTheme.colors.paperElevated,
         shape = CircleShape,
-        cornerRadius = 20.dp,
+        cornerRadius = 19.dp,
         shadowOffset = 2.dp,
         modifier = Modifier
-            .size(40.dp)
+            .size(38.dp)
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -433,7 +507,7 @@ private fun CircularHeaderIconButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
     }
@@ -453,69 +527,91 @@ private fun PopulatedBookshelfContent(
     onOpenGuide: () -> Unit = {},
     onDismissGuideTip: () -> Unit = {}
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        modifier = modifier.imePadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 104.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        if (!uiState.hasSeenGuide) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                PocketGuideWelcomeTipCard(
-                    onOpenGuide = onOpenGuide,
-                    onDismiss = onDismissGuideTip
-                )
-            }
-        }
+    val focusManager = LocalFocusManager.current
+    var localSearchQuery by rememberSaveable { mutableStateOf(uiState.searchQuery) }
 
-        if (uiState.isSearchVisible) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                OutlinedTextField(
-                    value = uiState.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    singleLine = true,
-                    placeholder = { Text("Search your shelf…") },
-                    leadingIcon = {
+    LaunchedEffect(uiState.isSearchVisible) {
+        if (!uiState.isSearchVisible && localSearchQuery.isNotEmpty()) {
+            localSearchQuery = ""
+        }
+    }
+
+    Column(modifier = modifier.imePadding()) {
+        AnimatedVisibility(visible = uiState.isSearchVisible) {
+            OutlinedTextField(
+                value = localSearchQuery,
+                onValueChange = { nextQuery ->
+                    localSearchQuery = nextQuery
+                    onSearchQueryChange(nextQuery)
+                },
+                singleLine = true,
+                placeholder = { Text("Search your shelf…") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null
+                    )
+                },
+                trailingIcon = {
+                    if (localSearchQuery.isNotEmpty()) {
                         Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = null
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Clear search",
+                            modifier = Modifier.clickable {
+                                localSearchQuery = ""
+                                onSearchQueryChange("")
+                            }
                         )
-                    },
-                    trailingIcon = {
-                        if (uiState.searchQuery.isNotEmpty()) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Clear search",
-                                modifier = Modifier.clickable { onSearchQueryChange("") }
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = CreaseTheme.colors.paperElevated,
-                        unfocusedContainerColor = CreaseTheme.colors.paperElevated,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = CreaseTheme.colors.tactileInk
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { focusManager.clearFocus() }
+                ),
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = CreaseTheme.colors.paperElevated,
+                    unfocusedContainerColor = CreaseTheme.colors.paperElevated,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = CreaseTheme.colors.tactileInk
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+            )
         }
 
-        val heroBook = uiState.continueReadingBook
-        if (heroBook != null) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                ContinueReadingHeroSection(
-                    book = heroBook,
-                    estimatedTimeLeft = uiState.continueReadingTimeLeft,
-                    onKeepReading = { onOpenBook(heroBook.id) },
-                    onLongPress = { onManageBook(heroBook) }
-                )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 104.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            if (!uiState.hasSeenGuide) {
+                item(key = "guide_tip", span = { GridItemSpan(maxLineSpan) }, contentType = "guide_tip") {
+                    PocketGuideWelcomeTipCard(
+                        onOpenGuide = onOpenGuide,
+                        onDismiss = onDismissGuideTip
+                    )
+                }
             }
-        }
 
-        item(span = { GridItemSpan(maxLineSpan) }) {
+            val heroBook = uiState.continueReadingBook
+            if (heroBook != null) {
+                item(key = "hero", span = { GridItemSpan(maxLineSpan) }, contentType = "hero") {
+                    ContinueReadingHeroSection(
+                        book = heroBook,
+                        estimatedTimeLeft = uiState.continueReadingTimeLeft,
+                        onKeepReading = { onOpenBook(heroBook.id) },
+                        onLongPress = { onManageBook(heroBook) }
+                    )
+                }
+            }
+
+            item(key = "filters", span = { GridItemSpan(maxLineSpan) }, contentType = "filters") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilterPillsRow(
                     totalCount = uiState.allBooks.size,
@@ -534,7 +630,7 @@ private fun PopulatedBookshelfContent(
             }
         }
 
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
             val activeShelfName = uiState.selectedCollectionId?.let { id ->
                 uiState.collections.firstOrNull { it.id == id }?.name
             }
@@ -634,7 +730,7 @@ private fun PopulatedBookshelfContent(
         }
 
         if (uiState.filteredBooks.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(key = "empty_filter", span = { GridItemSpan(maxLineSpan) }, contentType = "empty_filter") {
                 TactileSurface(
                     containerColor = CreaseTheme.colors.paperElevated,
                     shape = RoundedCornerShape(20.dp),
@@ -660,7 +756,8 @@ private fun PopulatedBookshelfContent(
         } else {
             items(
                 items = uiState.filteredBooks,
-                key = { it.id }
+                key = { it.id },
+                contentType = { "book_card" }
             ) { book ->
                 ShelfBookCard(
                     book = book,
@@ -668,6 +765,7 @@ private fun PopulatedBookshelfContent(
                     onManageClick = { onManageBook(book) }
                 )
             }
+        }
         }
     }
 }
@@ -1143,8 +1241,9 @@ private fun BookCoverImage(
     fallbackColor: Color
 ) {
     if (coverImagePath != null) {
+        val coverFile = remember(coverImagePath) { File(coverImagePath) }
         AsyncImage(
-            model = File(coverImagePath),
+            model = coverFile,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -1413,21 +1512,12 @@ private fun PocketGuideWelcomeTipCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = CreaseTheme.colors.paperElevated,
-                border = BorderStroke(1.2.dp, CreaseTheme.colors.tactileInk),
-                modifier = Modifier.size(34.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
+            CreaseAppIconBadge(
+                modifier = Modifier.size(34.dp),
+                cornerRadius = 11.dp,
+                shadowOffset = 1.5.dp,
+                borderWidth = 1.2.dp
+            )
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1509,52 +1599,6 @@ private fun MinimalEmptyShelfMark(modifier: Modifier = Modifier) {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun FoldedPageBrandGlyph(modifier: Modifier = Modifier) {
-    val ink = CreaseTheme.colors.tactileInk
-    val paper = MaterialTheme.colorScheme.background
-    val fold = MaterialTheme.colorScheme.primary
-
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val page = Path().apply {
-            moveTo(w * 0.14f, h * 0.08f)
-            lineTo(w * 0.62f, h * 0.08f)
-            lineTo(w * 0.88f, h * 0.34f)
-            lineTo(w * 0.88f, h * 0.92f)
-            lineTo(w * 0.14f, h * 0.92f)
-            close()
-        }
-        drawPath(page, color = paper)
-        drawPath(page, color = ink, style = Stroke(width = 3.2f, join = StrokeJoin.Round))
-
-        val corner = Path().apply {
-            moveTo(w * 0.62f, h * 0.08f)
-            lineTo(w * 0.62f, h * 0.34f)
-            lineTo(w * 0.88f, h * 0.34f)
-            close()
-        }
-        drawPath(corner, color = fold)
-        drawPath(corner, color = ink, style = Stroke(width = 2.8f, join = StrokeJoin.Round))
-
-        drawLine(
-            color = ink,
-            start = Offset(w * 0.30f, h * 0.54f),
-            end = Offset(w * 0.72f, h * 0.54f),
-            strokeWidth = 3f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = ink,
-            start = Offset(w * 0.30f, h * 0.72f),
-            end = Offset(w * 0.58f, h * 0.72f),
-            strokeWidth = 3f,
-            cap = StrokeCap.Round
-        )
     }
 }
 

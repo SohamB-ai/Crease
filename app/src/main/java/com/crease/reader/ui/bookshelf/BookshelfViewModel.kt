@@ -15,6 +15,7 @@ import com.crease.reader.domain.repository.CollectionMembership
 import com.crease.reader.domain.usecase.EstimateTimeLeftUseCase
 import com.crease.reader.domain.usecase.SyncWatchedFoldersUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -35,6 +37,7 @@ enum class BookshelfFilter(val label: String) {
 }
 
 data class BookshelfUiState(
+    val isLibraryLoaded: Boolean = true,
     val allBooks: List<Book> = emptyList(),
     val filteredBooks: List<Book> = emptyList(),
     val continueReadingBook: Book? = null,
@@ -43,6 +46,7 @@ data class BookshelfUiState(
     val sortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_READ,
     val watchedFolderCount: Int = 0,
     val hasSeenGuide: Boolean = false,
+    val appUiDarkMode: Boolean? = null,
     val collections: List<BookCollection> = emptyList(),
     val collectionMemberships: List<CollectionMembership> = emptyList(),
     val selectedCollectionId: String? = null,
@@ -159,7 +163,8 @@ class BookshelfViewModel @Inject constructor(
             memberships = base.memberships,
             sortOrder = prefs.librarySortOrder,
             watchedFolderCount = prefs.watchedFolderUris.size,
-            hasSeenGuide = prefs.hasSeenGuide
+            hasSeenGuide = prefs.hasSeenGuide,
+            appUiDarkMode = prefs.appUiDarkMode
         )
     }
 
@@ -211,6 +216,7 @@ class BookshelfViewModel @Inject constructor(
         }
 
         BookshelfUiState(
+            isLibraryLoaded = true,
             allBooks = lib.allBooks,
             filteredBooks = sortedFiltered,
             continueReadingBook = heroBook,
@@ -219,6 +225,7 @@ class BookshelfViewModel @Inject constructor(
             sortOrder = lib.sortOrder,
             watchedFolderCount = lib.watchedFolderCount,
             hasSeenGuide = lib.hasSeenGuide,
+            appUiDarkMode = lib.appUiDarkMode,
             collections = lib.collections,
             collectionMemberships = lib.memberships,
             selectedCollectionId = activeCollectionId,
@@ -234,11 +241,13 @@ class BookshelfViewModel @Inject constructor(
             managedBookId = local.managedBookId,
             userMessage = local.userMessage
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = BookshelfUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = BookshelfUiState(isLibraryLoaded = false)
+        )
 
     fun onPdfsSelected(uris: List<Uri>) = onDocumentsSelected(uris)
 
@@ -492,6 +501,12 @@ class BookshelfViewModel @Inject constructor(
         interactionState.update { it.copy(searchQuery = query) }
     }
 
+    fun onToggleAppTheme(currentlyDark: Boolean) {
+        viewModelScope.launch {
+            preferencesDataStore.setAppUiDarkMode(!currentlyDark)
+        }
+    }
+
     fun onOpenBookManagement(book: Book) {
         interactionState.update { it.copy(managedBookId = book.id) }
     }
@@ -613,7 +628,8 @@ class BookshelfViewModel @Inject constructor(
         val memberships: List<CollectionMembership>,
         val sortOrder: LibrarySortOrder,
         val watchedFolderCount: Int,
-        val hasSeenGuide: Boolean
+        val hasSeenGuide: Boolean,
+        val appUiDarkMode: Boolean?
     )
 
     companion object {

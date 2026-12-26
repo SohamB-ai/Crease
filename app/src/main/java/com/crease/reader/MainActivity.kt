@@ -6,9 +6,13 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.crease.reader.data.local.prefs.ReaderPreferencesDataStore
+import com.crease.reader.domain.model.ReaderPreferences
 import com.crease.reader.ui.navigation.CreaseNavHost
 import com.crease.reader.ui.reader.VolumeKeyController
 import com.crease.reader.ui.theme.CreaseTheme
@@ -24,6 +28,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var volumeKeyController: VolumeKeyController
 
+    @Inject
+    lateinit var preferencesDataStore: ReaderPreferencesDataStore
+
     private var pendingDeepLinkBookId by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,8 +38,13 @@ class MainActivity : ComponentActivity() {
         pendingDeepLinkBookId = extractDeepLinkBookId(intent)
         enableEdgeToEdge()
         setContent {
-            CreaseTheme {
+            val prefs by preferencesDataStore.preferences.collectAsStateWithLifecycle(
+                initialValue = ReaderPreferences()
+            )
+            val isAppDarkTheme = prefs.appUiDarkMode ?: isSystemInDarkTheme()
+            CreaseTheme(darkTheme = isAppDarkTheme) {
                 CreaseNavHost(
+                    isAppDarkTheme = isAppDarkTheme,
                     deepLinkBookId = pendingDeepLinkBookId,
                     onDeepLinkConsumed = { pendingDeepLinkBookId = null }
                 )

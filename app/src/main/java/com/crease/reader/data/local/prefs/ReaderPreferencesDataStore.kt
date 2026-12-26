@@ -51,6 +51,7 @@ class ReaderPreferencesDataStore @Inject constructor(
         val LIBRARY_SORT_ORDER = stringPreferencesKey("library_sort_order")
         val WATCHED_FOLDER_URIS = stringSetPreferencesKey("watched_folder_uris")
         val HAS_SEEN_GUIDE = booleanPreferencesKey("has_seen_guide")
+        val APP_UI_DARK_MODE = booleanPreferencesKey("app_ui_dark_mode")
     }
 
     val preferences: Flow<ReaderPreferences> = dataStore.data
@@ -103,7 +104,8 @@ class ReaderPreferencesDataStore @Inject constructor(
                     ?.let { raw -> LibrarySortOrder.entries.firstOrNull { it.name == raw } }
                     ?: defaults.librarySortOrder,
                 watchedFolderUris = prefs[Keys.WATCHED_FOLDER_URIS] ?: defaults.watchedFolderUris,
-                hasSeenGuide = prefs[Keys.HAS_SEEN_GUIDE] ?: defaults.hasSeenGuide
+                hasSeenGuide = prefs[Keys.HAS_SEEN_GUIDE] ?: defaults.hasSeenGuide,
+                appUiDarkMode = prefs[Keys.APP_UI_DARK_MODE]
             )
         }
 
@@ -150,7 +152,8 @@ class ReaderPreferencesDataStore @Inject constructor(
                     ?.let { raw -> LibrarySortOrder.entries.firstOrNull { it.name == raw } }
                     ?: defaults.librarySortOrder,
                 watchedFolderUris = mutablePrefs[Keys.WATCHED_FOLDER_URIS] ?: defaults.watchedFolderUris,
-                hasSeenGuide = mutablePrefs[Keys.HAS_SEEN_GUIDE] ?: defaults.hasSeenGuide
+                hasSeenGuide = mutablePrefs[Keys.HAS_SEEN_GUIDE] ?: defaults.hasSeenGuide,
+                appUiDarkMode = mutablePrefs[Keys.APP_UI_DARK_MODE]
             )
             val updated = transform(current)
             mutablePrefs[Keys.GLOBAL_THEME] = updated.globalTheme.name
@@ -175,6 +178,11 @@ class ReaderPreferencesDataStore @Inject constructor(
             mutablePrefs[Keys.LIBRARY_SORT_ORDER] = updated.librarySortOrder.name
             mutablePrefs[Keys.WATCHED_FOLDER_URIS] = updated.watchedFolderUris
             mutablePrefs[Keys.HAS_SEEN_GUIDE] = updated.hasSeenGuide
+            if (updated.appUiDarkMode == null) {
+                mutablePrefs.remove(Keys.APP_UI_DARK_MODE)
+            } else {
+                mutablePrefs[Keys.APP_UI_DARK_MODE] = updated.appUiDarkMode
+            }
         }
     }
 
@@ -277,6 +285,16 @@ class ReaderPreferencesDataStore @Inject constructor(
 
     suspend fun setHasSeenGuide(seen: Boolean) {
         dataStore.edit { it[Keys.HAS_SEEN_GUIDE] = seen }
+    }
+
+    suspend fun setAppUiDarkMode(darkMode: Boolean?) {
+        dataStore.edit { prefs ->
+            if (darkMode == null) {
+                prefs.remove(Keys.APP_UI_DARK_MODE)
+            } else {
+                prefs[Keys.APP_UI_DARK_MODE] = darkMode
+            }
+        }
     }
 
     private fun clampPaperGrainOpacity(opacity: Float): Float =

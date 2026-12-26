@@ -22,6 +22,7 @@ import com.crease.reader.domain.usecase.SyncWatchedFoldersUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -34,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -160,6 +162,54 @@ class BookshelfViewModelTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun uiStateRemainsUnloadedUntilInitialLibraryEmissionArrives() = runTest {
+        val pendingBooks = MutableSharedFlow<List<Book>>(replay = 1)
+        val repo = object : FakeBookRepository(initialBooks = emptyList()) {
+            override fun observeAllBooks(): Flow<List<Book>> = pendingBooks
+        }
+        val prefsStore = ReaderPreferencesDataStore(InMemoryPreferencesDataStore())
+        val viewModel = BookshelfViewModel(
+            bookRepository = repo,
+            preferencesDataStore = prefsStore,
+            syncWatchedFoldersUseCase = SyncWatchedFoldersUseCase(prefsStore, repo),
+            estimateTimeLeftUseCase = EstimateTimeLeftUseCase()
+        )
+
+        assertFalse(viewModel.uiState.value.isLibraryLoaded)
+
+        pendingBooks.emit(listOf(sampleBook(id = "1", title = "Vagabond")))
+        val loaded = viewModel.uiState.first { it.isLibraryLoaded }
+        assertTrue(loaded.isLibraryLoaded)
+        assertEquals(1, loaded.allBooks.size)
+    }
+
+    @Test
+    fun toggleAppThemePersistsLightAndNightModePreference() = runTest {
+        val repo = FakeBookRepository(initialBooks = emptyList())
+        val prefsStore = ReaderPreferencesDataStore(InMemoryPreferencesDataStore())
+        val viewModel = BookshelfViewModel(
+            bookRepository = repo,
+            preferencesDataStore = prefsStore,
+            syncWatchedFoldersUseCase = SyncWatchedFoldersUseCase(prefsStore, repo),
+            estimateTimeLeftUseCase = EstimateTimeLeftUseCase()
+        )
+
+        val collectJob = backgroundScope.launch(testDispatcher) {
+            viewModel.uiState.collect {}
+        }
+
+        assertEquals(null, viewModel.uiState.first { it.isLibraryLoaded }.appUiDarkMode)
+
+        viewModel.onToggleAppTheme(currentlyDark = false)
+        assertEquals(true, viewModel.uiState.first { it.appUiDarkMode == true }.appUiDarkMode)
+
+        viewModel.onToggleAppTheme(currentlyDark = true)
+        assertEquals(false, viewModel.uiState.first { it.appUiDarkMode == false }.appUiDarkMode)
+
+        collectJob.cancel()
+    }
+
     private class InMemoryPreferencesDataStore : DataStore<Preferences> {
         private val state = MutableStateFlow(emptyPreferences())
         private val mutex = Mutex()
@@ -195,7 +245,7 @@ class BookshelfViewModelTest {
         updatedAt = updatedAt
     )
 
-    private class FakeBookRepository(initialBooks: List<Book>) : BookRepository {
+    private open class FakeBookRepository(initialBooks: List<Book>) : BookRepository {
         private val books = MutableStateFlow(initialBooks)
         override fun observeAllBooks(): Flow<List<Book>> = books
         override fun observeMostRecentBook(): Flow<Book?> = books.map { it.maxByOrNull { b -> b.lastReadAt ?: Long.MIN_VALUE } }

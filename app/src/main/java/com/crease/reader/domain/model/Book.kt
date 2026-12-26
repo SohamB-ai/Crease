@@ -96,7 +96,8 @@ data class ReaderPreferences(
     val epubLineSpacingMultiplier: Float = 1.45f,
     val librarySortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_READ,
     val watchedFolderUris: Set<String> = emptySet(),
-    val hasSeenGuide: Boolean = false
+    val hasSeenGuide: Boolean = false,
+    val appUiDarkMode: Boolean? = null
 )
 
 /**

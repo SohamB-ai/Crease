@@ -31,7 +31,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NightsStay
@@ -66,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crease.reader.domain.model.ReadingMode
+import com.crease.reader.ui.theme.CreaseAppIconBadge
 import com.crease.reader.ui.theme.CreaseTheme
 import com.crease.reader.ui.theme.FormatColorPair
 import com.crease.reader.ui.theme.TactileSurface
@@ -162,24 +162,11 @@ fun GuideScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = CreaseTheme.colors.paperElevated,
-                            border = BorderStroke(1.5.dp, CreaseTheme.colors.tactileInk),
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoStories,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
+                        CreaseAppIconBadge(
+                            modifier = Modifier.size(38.dp),
+                            cornerRadius = 12.dp,
+                            shadowOffset = 2.dp
+                        )
                         Text(
                             text = "How Crease Works",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),

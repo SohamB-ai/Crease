@@ -120,17 +120,17 @@ class PaperFoleyPlayerTest {
     }
 
     @Test
-    fun foleyClipSelectorNeverRepeatsConsecutivelyAndCoversAllThreeIndices() {
-        val selector = FoleyClipSelector(
-            clipCount = PaperFoleyPlayer.CLIP_COUNT,
+    fun foleyClipSelectorHandlesSingleAndMultiClipModes() {
+        val multiSelector = FoleyClipSelector(
+            clipCount = 3,
             random = Random(42)
         )
         val seen = mutableSetOf<Int>()
         var previous = -1
 
         repeat(200) {
-            val next = selector.nextClipIndex()
-            assertTrue("Index $next out of bounds", next in 0 until PaperFoleyPlayer.CLIP_COUNT)
+            val next = multiSelector.nextClipIndex()
+            assertTrue("Index $next out of bounds", next in 0 until 3)
             if (previous >= 0) {
                 assertNotEquals("Clip index $next repeated consecutively", previous, next)
             }
@@ -145,7 +145,7 @@ class PaperFoleyPlayerTest {
         assertEquals(2, velocitySelector.nextClipIndexForVelocity(0.9f))
         assertNotEquals(2, velocitySelector.nextClipIndexForVelocity(0.9f))
 
-        val singleClipSelector = FoleyClipSelector(clipCount = 1, random = Random(1))
+        val singleClipSelector = FoleyClipSelector(clipCount = PaperFoleyPlayer.CLIP_COUNT, random = Random(1))
         repeat(10) {
             assertEquals(0, singleClipSelector.nextClipIndex())
         }
@@ -154,36 +154,14 @@ class PaperFoleyPlayerTest {
     }
 
     @Test
-    fun orphanedPageTurnSoftWavIsRemovedAndThreeClipsExist() {
-        assertEquals("Orphaned page_turn_soft.wav should not remain in res/raw/", null, resolveRawWav("page_turn_soft.wav"))
-        assertEquals(null, resolveRawWav("page_turn_soft_4.wav"))
-        assertEquals(null, resolveRawWav("page_turn_soft_5.wav"))
-        for (i in 1..PaperFoleyPlayer.CLIP_COUNT) {
-            assertNotNull("Expected res/raw/page_turn_soft_$i.wav to exist", resolveRawWav("page_turn_soft_$i.wav"))
+    fun legacyMultiClipsAreRemovedAndSinglePageTurnClipExists() {
+        assertEquals(1, PaperFoleyPlayer.CLIP_COUNT)
+        for (i in 1..5) {
+            assertEquals("Legacy page_turn_soft_$i.wav should not remain in res/raw/", null, resolveRawWav("page_turn_soft_$i.wav"))
         }
-    }
-
-    @Test
-    fun allThreeMultiClipPaperFoleyWavsAreDistinctNonSilentAndValid() {
-        val fileNames = (1..PaperFoleyPlayer.CLIP_COUNT).map { "page_turn_soft_$it.wav" }
-        val byteContents = mutableListOf<ByteArray>()
-
-        for (name in fileNames) {
-            val wavFile = resolveRawWav(name)
-            assertNotNull("Expected res/raw/$name to exist", wavFile)
-            val bytes = wavFile!!.readBytes()
-            assertValidPcmWav(bytes, requireDurationWindow = true)
-            byteContents.add(bytes)
-        }
-
-        for (i in byteContents.indices) {
-            for (j in i + 1 until byteContents.size) {
-                assertTrue(
-                    "Expected ${fileNames[i]} and ${fileNames[j]} to have distinct byte contents",
-                    !byteContents[i].contentEquals(byteContents[j])
-                )
-            }
-        }
+        val singleClip = resolveRawWav("page_turn_soft.wav")
+        assertNotNull("Expected res/raw/page_turn_soft.wav to exist", singleClip)
+        assertValidPcmWav(singleClip!!.readBytes(), requireDurationWindow = true)
     }
 
     private fun resolveRawWav(fileName: String): File? =

@@ -193,7 +193,7 @@ fun PagedBookCanvas(
         state = pagerState,
         snapAnimationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = Spring.StiffnessMedium
         )
     )
 
