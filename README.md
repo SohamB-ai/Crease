@@ -13,7 +13,7 @@
 
 *Reads your local **PDF**, **CBZ**, and **EPUB** files straight from storage — zero file copying, zero accounts, zero internet access.*
 
-[Download APK (v2.0.0)](https://github.com/SohamB-ai/Crease/releases/latest/download/Crease-v2.0.0.apk) · [All Releases](https://github.com/SohamB-ai/Crease/releases) · [Architecture](#architecture) · [Build from Source](#build-from-source) · [Contributing](CONTRIBUTING.md)
+[Download APK (`releases/Crease-v2.0.0.apk`)](https://github.com/SohamB-ai/Crease/raw/main/releases/Crease-v2.0.0.apk) · [GitHub Releases](https://github.com/SohamB-ai/Crease/releases) · [Architecture](#architecture) · [Build from Source](#build-from-source) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -23,19 +23,21 @@
 
 Want to try Crease on your Android device right away without building from source?
 
-| Artifact | Path / Download Link | Notes |
+| Artifact | File Path / Download Link | Notes |
 | --- | --- | --- |
-| **Latest Release APK** | [Download `Crease-v2.0.0.apk`](https://github.com/SohamB-ai/Crease/releases/latest/download/Crease-v2.0.0.apk) | Minified & resource-shrunk release build (`v2.0.0`, `minSdk 29` / Android 10+) |
-| **GitHub Releases Page** | [`github.com/SohamB-ai/Crease/releases`](https://github.com/SohamB-ai/Crease/releases/latest) | Release notes, checksums, and archived builds |
-| **Local Release Build Output** | `app/build/outputs/apk/release/app-release.apk` | Generated when running `./gradlew assembleRelease` |
-| **Local Debug Build Output** | `app/build/outputs/apk/debug/app-debug.apk` | Generated when running `./gradlew assembleDebug` |
+| **Prebuilt Release APK (in repo)** | [`releases/Crease-v2.0.0.apk`](releases/Crease-v2.0.0.apk) · [Direct Download](https://github.com/SohamB-ai/Crease/raw/main/releases/Crease-v2.0.0.apk) | R8-minified & resource-shrunk APK (`v2.0.0`, `6.2 MB`, `minSdk 29` / Android 10+) |
+| **GitHub Releases** | [`github.com/SohamB-ai/Crease/releases`](https://github.com/SohamB-ai/Crease/releases/latest) | Tagged release builds (`Crease-v2.0.0.apk`) & release notes |
+| **Local Release Build Output** | `app/build/outputs/apk/release/app-release.apk` | Generated locally by `./gradlew assembleRelease` |
+| **Local Debug Build Output** | `app/build/outputs/apk/debug/app-debug.apk` | Generated locally by `./gradlew assembleDebug` |
+
+> **SHA-256 (`releases/Crease-v2.0.0.apk`):** `679fe36f2f31a7652475fc29158ff0c4de10b00447f35021c172337b2d465b27`
 
 ### Quick Install on Android
-1. Download [`Crease-v2.0.0.apk`](https://github.com/SohamB-ai/Crease/releases/latest/download/Crease-v2.0.0.apk) on your Android 10+ phone or tablet.
+1. Download [`releases/Crease-v2.0.0.apk`](https://github.com/SohamB-ai/Crease/raw/main/releases/Crease-v2.0.0.apk) directly onto your Android 10+ phone or tablet.
 2. Open the downloaded `.apk` and allow installation from your browser/file manager if prompted.
 3. Or install via ADB from your computer:
    ```bash
-   adb install -r Crease-v2.0.0.apk
+   adb install -r releases/Crease-v2.0.0.apk
    ```
 
 ---
